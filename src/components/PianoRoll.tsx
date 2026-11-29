@@ -120,6 +120,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const touchingNoteRef = useRef<boolean>(false);
   const pendingTapRef = useRef<PendingTap | null>(null);
   const lastTapRef = useRef<{ noteId: string; time: number } | null>(null);
   const manualScrollUntilRef = useRef<number>(0);
@@ -190,9 +191,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     [visibleMidis, yToRowIndex]
   );
 
-  // Smart scale constraint: snaps to scale, while still allowing active borrowed chord tones!
+  // Smart scale constraint: snaps to scale in the drag direction, while still allowing active borrowed chord tones!
   const constrainPitch = useCallback(
-    (midi: number, tick: number) => {
+    (midi: number, tick: number, direction: -1 | 0 | 1 = 0) => {
       if (!scaleSnap) return midi;
       const pc = ((midi % 12) + 12) % 12;
       if (scalePcs.has(pc)) return midi;
@@ -202,7 +203,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (activeChord && activeChord.isBorrowed && getChordPitchClasses(activeChord).includes(pc)) {
         return midi;
       }
-      return snapMidiToScale(midi, effectiveKey);
+      return snapMidiToScale(midi, effectiveKey, direction);
     },
     [scaleSnap, scalePcs, section.chords, effectiveKey]
   );
@@ -318,6 +319,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length >= 2) {
         dragRef.current = null;
+        touchingNoteRef.current = false;
         pendingTapRef.current = null;
         setMarqueeRect(null);
         setFloatingBadge(null);
@@ -331,6 +333,25 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           startPxPerQuarter: pxPerQuarter,
         };
         manualScrollUntilRef.current = performance.now() + 2500;
+        return;
+      }
+
+      if (e.touches.length === 1 && (tool === 'pencil' || tool === 'select')) {
+        const rect = canvas.getBoundingClientRect();
+        const lx = e.touches[0].clientX - rect.left;
+        const ly = e.touches[0].clientY - rect.top;
+        // Detect note hit immediately on touchstart so downward drag is never hijacked by iOS scroll
+        const hitNote = section.melodyNotes.some((n) => {
+          const rowIdx = midiToRowIndex.get(n.midi);
+          if (rowIdx === undefined) return false;
+          const nx = tickToX(n.startTick);
+          const ny = rowIdx * ROW_HEIGHT;
+          const nw = Math.max(16, tickToX(n.durationTick));
+          return lx >= nx - 4 && lx <= nx + nw + 6 && ly >= ny - 4 && ly <= ny + ROW_HEIGHT + 4;
+        });
+        touchingNoteRef.current = hitNote;
+      } else {
+        touchingNoteRef.current = false;
       }
     };
 
@@ -349,7 +370,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         return;
       }
 
-      if (dragRef.current !== null) {
+      if (dragRef.current !== null || touchingNoteRef.current) {
         e.preventDefault();
       }
     };
@@ -357,6 +378,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length < 2) {
         pinchRef.current.active = false;
+      }
+      if (e.touches.length === 0) {
+        touchingNoteRef.current = false;
       }
     };
 
@@ -370,7 +394,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       canvas.removeEventListener('touchend', onTouchEnd);
       canvas.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [pxPerQuarter, onZoomChange]);
+  }, [pxPerQuarter, onZoomChange, tool, section.melodyNotes, midiToRowIndex, tickToX]);
 
   // Draw Canvas with strong scale emphasis & tonic guide
   useEffect(() => {
@@ -781,6 +805,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
       const deltaTicks = snapTick(xToTick(dx) + 100000) - snapTick(100000);
       const deltaRows = Math.round(dy / ROW_HEIGHT);
+      const dragDir: -1 | 0 | 1 = deltaRows > 0 ? -1 : deltaRows < 0 ? 1 : 0;
 
       const resolveMovedMidi = (
         init: { startTick: number; midi: number; rowIdx: number },
@@ -791,7 +816,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           return visibleMidis[nextRow] ?? init.midi;
         }
         const rawMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, init.midi - deltaRows));
-        return constrainPitch(rawMidi, nextStart);
+        return constrainPitch(rawMidi, nextStart, dragDir);
       };
 
       const anchorInit = drag.initialPositions.get(drag.anchorNoteId);

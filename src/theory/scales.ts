@@ -168,11 +168,21 @@ export function isMidiInScale(midi: number, key: KeySignatureSpec): boolean {
   return getScalePitchClasses(key).includes(pc);
 }
 
-export function snapMidiToScale(midi: number, key: KeySignatureSpec): number {
+export function snapMidiToScale(
+  midi: number,
+  key: KeySignatureSpec,
+  direction: -1 | 0 | 1 = 0
+): number {
   if (isMidiInScale(midi, key)) return midi;
   for (let delta = 1; delta <= 6; delta++) {
-    if (isMidiInScale(midi + delta, key)) return midi + delta;
-    if (isMidiInScale(midi - delta, key)) return midi - delta;
+    if (direction < 0) {
+      // Moving downward: prioritize lower scale note so downward drag never snaps back up
+      if (isMidiInScale(midi - delta, key)) return midi - delta;
+      if (isMidiInScale(midi + delta, key)) return midi + delta;
+    } else {
+      if (isMidiInScale(midi + delta, key)) return midi + delta;
+      if (isMidiInScale(midi - delta, key)) return midi - delta;
+    }
   }
   return midi;
 }

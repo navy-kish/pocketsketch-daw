@@ -326,15 +326,6 @@ export const EditorView: React.FC = () => {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            disabled={future.length === 0}
-            onClick={redo}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
-            title="やり直す (Redo)"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
             onClick={() => setShowSettingsModal(true)}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 active:scale-95 sm:w-auto sm:gap-1 sm:px-2.5"
             title="曲設定・音源ミキサー"
@@ -610,11 +601,11 @@ export const EditorView: React.FC = () => {
         {/* Dock Row 2 (Bottom-most): Left Toggles + Right-Thumb Priority Controls */}
         <div className="flex items-center justify-between gap-1 border-t border-slate-800/80 pt-1.5">
           {/* Left: Playback Mode & Scroll-Sync Toggles */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               onClick={() => setPlayScope(playScope === 'section' ? 'all' : 'section')}
-              className={`h-10 rounded-xl border px-2 text-[11px] font-semibold transition active:scale-95 ${
+              className={`h-10 rounded-xl border px-1.5 text-[10px] font-semibold transition active:scale-95 sm:px-2 sm:text-[11px] ${
                 playScope === 'all'
                   ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200'
                   : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -627,7 +618,7 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => setLoopEnabled(!loopEnabled)}
-              className={`flex h-10 w-8 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`flex h-10 w-7 items-center justify-center rounded-xl transition active:scale-95 sm:w-8 ${
                 loopEnabled
                   ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/50'
                   : 'bg-slate-800 text-slate-500'
@@ -640,7 +631,7 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => setMetronomeEnabled(!metronomeEnabled)}
-              className={`flex h-10 w-8 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`flex h-10 w-7 items-center justify-center rounded-xl transition active:scale-95 sm:w-8 ${
                 metronomeEnabled
                   ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/50'
                   : 'bg-slate-800 text-slate-500'
@@ -657,7 +648,6 @@ export const EditorView: React.FC = () => {
                 const next = !scrollMovesPlayhead;
                 setScrollMovesPlayhead(next);
                 if (next && !isPlaying) {
-                  // Immediately align playhead with current viewport position
                   const rawTick = (scrollLeft / pxPerQuarter) * PPQ;
                   const snapped = Math.max(
                     0,
@@ -666,7 +656,7 @@ export const EditorView: React.FC = () => {
                   setPlayheadTick(snapped);
                 }
               }}
-              className={`flex h-10 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
+              className={`flex h-10 items-center justify-center gap-0.5 rounded-xl px-1.5 text-[11px] font-semibold transition active:scale-95 sm:px-2 ${
                 scrollMovesPlayhead
                   ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/70'
                   : 'bg-slate-800 text-slate-400'
@@ -678,51 +668,61 @@ export const EditorView: React.FC = () => {
             </button>
           </div>
 
-          {/* Right (Right-Hand Thumb Zone): Undo / Rewind / -1Bar / +1Bar / BIG Play */}
-          <div className="flex items-center gap-1">
+          {/* Right (Right-Hand Thumb Zone): Undo / Redo / Rewind / -1Bar / +1Bar / BIG Play */}
+          <div className="flex items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               disabled={past.length === 0}
               onClick={undo}
-              className="flex h-10 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30"
+              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30 sm:w-9"
               title="元に戻す (Undo)"
             >
-              <Undo2 className="h-4 w-4" />
+              <Undo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            </button>
+
+            <button
+              type="button"
+              disabled={future.length === 0}
+              onClick={redo}
+              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30 sm:w-9"
+              title="やり直す (Redo)"
+            >
+              <Redo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
 
             <button
               type="button"
               onClick={handleRewindToStart}
-              className="flex h-10 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95"
+              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 sm:w-9"
               title="先頭に戻る（頭出し）"
             >
-              <SkipBack className="h-4 w-4" />
+              <SkipBack className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
 
             <button
               type="button"
               onClick={() => handleStepBar(-1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1.5 text-[11px] font-bold text-slate-100 active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1 text-[11px] font-bold text-slate-100 active:scale-95 sm:px-1.5"
               title="1小節戻る"
             >
-              <ChevronLeft className="h-4 w-4 -mr-0.5" />
+              <ChevronLeft className="h-3.5 w-3.5 -mr-0.5 sm:h-4 sm:w-4" />
               <span>1</span>
             </button>
 
             <button
               type="button"
               onClick={() => handleStepBar(1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1.5 text-[11px] font-bold text-slate-100 active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1 text-[11px] font-bold text-slate-100 active:scale-95 sm:px-1.5"
               title="1小節進む"
             >
               <span>1</span>
-              <ChevronRight className="h-4 w-4 -ml-0.5" />
+              <ChevronRight className="h-3.5 w-3.5 -ml-0.5 sm:h-4 sm:w-4" />
             </button>
 
             <button
               type="button"
               onClick={togglePlay}
-              className={`flex h-10 min-w-[58px] items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-bold shadow-lg transition active:scale-95 ${
+              className={`flex h-10 min-w-[54px] items-center justify-center gap-0.5 rounded-xl px-2 text-xs font-bold shadow-lg transition active:scale-95 sm:min-w-[60px] sm:gap-1 sm:px-3 ${
                 isPlaying
                   ? 'bg-amber-400 text-slate-950 shadow-amber-500/25'
                   : 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'
@@ -731,12 +731,12 @@ export const EditorView: React.FC = () => {
             >
               {isPlaying ? (
                 <>
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <Square className="h-3 w-3 fill-current sm:h-3.5 sm:w-3.5" />
                   <span>停止</span>
                 </>
               ) : (
                 <>
-                  <Play className="h-4 w-4 fill-current" />
+                  <Play className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
                   <span>再生</span>
                 </>
               )}
@@ -750,6 +750,7 @@ export const EditorView: React.FC = () => {
         <ChordPickerSheet
           startTick={chordPickerTarget.startTick}
           existingChord={chordPickerTarget.existingChord}
+          sectionChords={activeSection.chords}
           effectiveKey={effectiveKey}
           timeSignature={project.timeSignature}
           sectionBars={activeSection.bars}

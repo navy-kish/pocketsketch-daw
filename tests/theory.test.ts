@@ -7,6 +7,7 @@ import {
   snapMidiToScale,
 } from '../src/theory/scales';
 import { getBorrowedChordGroups } from '../src/theory/borrowed';
+import { classifyChordFunction, getNextChordSuggestions } from '../src/theory/progression';
 import { buildChordVoicing, expandChordsToNotes } from '../src/theory/voicing';
 import { buildMeasureNotations, midiToSpelling } from '../src/theory/notation';
 import { PPQ, type ChordEvent, type MelodyNote } from '../src/types/music';
@@ -57,12 +58,50 @@ describe('Music Theory Engine', () => {
     expect(all.every((c) => c.isBorrowed)).toBe(true);
   });
 
-  it('snaps out-of-scale notes to nearest scale pitch', () => {
+  it('snaps out-of-scale notes in the requested drag direction (fixes downward drag stuck bug)', () => {
     const pcs = getScalePitchClasses({ root: 'C', scale: 'major' });
     expect(pcs).toEqual([0, 2, 4, 5, 7, 9, 11]);
-    // C#4 (61) snaps to D4 (62) or C4 (60)
-    const snapped = snapMidiToScale(61, { root: 'C', scale: 'major' });
-    expect([60, 62]).toContain(snapped);
+    // Dragging down from E5 (76) to D#5 (75) must snap DOWN to D5 (74), not back to E5 (76)
+    expect(snapMidiToScale(75, { root: 'C', scale: 'major' }, -1)).toBe(74);
+    // Dragging up from D5 (74) to D#5 (75) must snap UP to E5 (76)
+    expect(snapMidiToScale(75, { root: 'C', scale: 'major' }, 1)).toBe(76);
+  });
+
+  it('suggests functional next chords (including borrowed chords) from T / SD / D / V7/x', () => {
+    const cMaj = { root: 'C' as const, scale: 'major' as const };
+    const fMaj7: ChordEvent = {
+      id: 'f1',
+      startTick: 0,
+      durationTick: PPQ * 4,
+      root: 'F',
+      quality: 'maj7',
+      bass: null,
+      tensions: [],
+      isBorrowed: false,
+      borrowCategory: null,
+      borrowLabel: null,
+    };
+    expect(classifyChordFunction(fMaj7, cMaj)).toBe('SD');
+    const afterSd = getNextChordSuggestions(fMaj7, cMaj, true);
+    const sdNames = afterSd.suggestions.map((s) => `${s.candidate.root}${s.candidate.quality}`);
+    expect(sdNames).toContain('G7'); // SD -> D
+    expect(sdNames).toContain('Fm7'); // SD -> borrowed SDM
+    expect(sdNames).toContain('E7'); // SD -> borrowed V7/vi
+
+    const e7SecDom: ChordEvent = {
+      id: 'e1',
+      startTick: 0,
+      durationTick: PPQ * 4,
+      root: 'E',
+      quality: '7',
+      bass: null,
+      tensions: [],
+      isBorrowed: true,
+      borrowCategory: 'secondary_dominant',
+      borrowLabel: 'セカンダリー',
+    };
+    const afterSecDom = getNextChordSuggestions(e7SecDom, cMaj, true);
+    expect(`${afterSecDom.suggestions[0].candidate.root}${afterSecDom.suggestions[0].candidate.quality}`).toBe('Am7');
   });
 
   it('computes accurate key signature info for VexFlow and MIDI', () => {

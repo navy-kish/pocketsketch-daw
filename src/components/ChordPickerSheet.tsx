@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -22,8 +23,14 @@ import {
   type KeySignatureSpec,
   type TimeSignatureSpec,
 } from '../types/music';
-import { getDiatonicChords, SCALE_MAP } from '../theory/scales';
+import { getDiatonicChords, noteNameToPitchClass, SCALE_MAP } from '../theory/scales';
 import { getBorrowedChordGroups } from '../theory/borrowed';
+import {
+  classifyChordFunction,
+  getDiatonicDegreeFunction,
+  getNextChordSuggestions,
+  type HarmonicFunction,
+} from '../theory/progression';
 import { CHORD_PRESETS, instantiatePresetChords } from '../theory/presets';
 import { audioEngine } from '../audio/audioEngine';
 import { useProjectStore } from '../store/useProjectStore';
@@ -31,11 +38,20 @@ import { useProjectStore } from '../store/useProjectStore';
 interface ChordPickerSheetProps {
   startTick: number;
   existingChord?: ChordEvent;
+  sectionChords: ChordEvent[];
   effectiveKey: KeySignatureSpec;
   timeSignature: TimeSignatureSpec;
   sectionBars: number;
   onClose: () => void;
 }
+
+const FN_BADGE_STYLE: Record<HarmonicFunction, { label: string; className: string }> = {
+  T: { label: 'T', className: 'bg-sky-500/30 text-sky-200 border border-sky-400/40' },
+  SD: { label: 'SD', className: 'bg-emerald-500/30 text-emerald-200 border border-emerald-400/40' },
+  D: { label: 'D', className: 'bg-amber-500/30 text-amber-200 border border-amber-400/50' },
+  SDM: { label: 'SDM', className: 'bg-fuchsia-500/30 text-fuchsia-200 border border-fuchsia-400/50' },
+  PASS: { label: '経過', className: 'bg-pink-500/30 text-pink-200 border border-pink-400/40' },
+};
 
 const CUSTOM_QUALITIES: { value: ChordQuality; label: string }[] = [
   { value: '', label: 'Major' },
@@ -63,6 +79,7 @@ const TENSION_OPTIONS = ['9', 'b9', '#9', '11', '#11', '13', 'b13'];
 export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
   startTick,
   existingChord,
+  sectionChords,
   effectiveKey,
   timeSignature,
   sectionBars,
@@ -125,6 +142,27 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
     () => getBorrowedChordGroups(effectiveKey, useSevenths),
     [effectiveKey, useSevenths]
   );
+
+  // Find the chord immediately preceding currentStartTick to compute functional harmony suggestions
+  const prevChord = useMemo(() => {
+    const earlier = sectionChords
+      .filter((c) => c.id !== existingChord?.id && c.startTick < currentStartTick)
+      .sort((a, b) => b.startTick - a.startTick);
+    return earlier[0] ?? null;
+  }, [sectionChords, existingChord?.id, currentStartTick]);
+
+  const progressionAdvice = useMemo(
+    () => getNextChordSuggestions(prevChord, effectiveKey, useSevenths),
+    [prevChord, effectiveKey, useSevenths]
+  );
+
+  const recommendedChordKeys = useMemo(() => {
+    return new Set(
+      progressionAdvice.suggestions.map(
+        (s) => `${noteNameToPitchClass(s.candidate.root)}:${s.candidate.quality}`
+      )
+    );
+  }, [progressionAdvice.suggestions]);
 
   const barNum = Math.floor(currentStartTick / ticksPerBar) + 1;
   const subEighth = Math.round((currentStartTick % ticksPerBar) / eighthBarTicks);
@@ -452,38 +490,132 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
         <div className="flex-1 overflow-y-auto p-4">
           {tab === 'diatonic' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {diatonicList.map((cand) => {
-                  const candKey = `dia:${cand.root}:${cand.quality}:${cand.roman}`;
-                  const isPreviewed = previewed?.key === candKey;
-                  return (
-                    <button
-                      key={candKey}
-                      type="button"
-                      onClick={() => handleTapCandidate(cand, candKey)}
-                      className={`relative flex flex-col items-center justify-center rounded-xl border py-3 text-center transition active:scale-95 ${
-                        isPreviewed
-                          ? 'border-emerald-400 bg-sky-500/30 ring-2 ring-emerald-400/70'
-                          : 'border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25'
-                      }`}
-                    >
-                      <span className="text-[10px] font-medium text-sky-300/80">{cand.roman}</span>
-                      <span className="mt-0.5 text-base font-bold text-white">
-                        {formatChordSymbol({
-                          root: cand.root,
-                          quality: cand.quality,
-                          tensions,
-                          bass: bassNote || null,
-                        })}
-                      </span>
-                      {isPreviewed && (
-                        <span className="mt-1 rounded bg-emerald-400/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
-                          再タップで配置
+              {/* Functional Harmony Next-Chord Suggestions (Diatonic + Borrowed!) */}
+              <div className="rounded-2xl border border-amber-400/30 bg-slate-950/75 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
+                    <ArrowRight className="h-3.5 w-3.5 text-amber-400" />
+                    <span>次のおすすめ進行候補（借用含む）</span>
+                  </div>
+                  <span className="truncate rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    直前: {progressionAdvice.prevSummary}
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">{progressionAdvice.flowHint}</p>
+
+                <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {progressionAdvice.suggestions.map((sug, idx) => {
+                    const cand = sug.candidate;
+                    const candKey = `sug:${cand.root}:${cand.quality}:${idx}`;
+                    const isPreviewed = previewed?.key === candKey;
+                    const fnBadge = FN_BADGE_STYLE[sug.fn];
+                    return (
+                      <button
+                        key={candKey}
+                        type="button"
+                        onClick={() => handleTapCandidate(cand, candKey)}
+                        className={`flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition active:scale-95 ${
+                          isPreviewed
+                            ? 'border-emerald-400 bg-emerald-500/20 ring-2 ring-emerald-400/70'
+                            : cand.isBorrowed
+                              ? 'border-fuchsia-500/45 bg-fuchsia-500/12 hover:bg-fuchsia-500/20'
+                              : 'border-sky-500/35 bg-sky-500/12 hover:bg-sky-500/20'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="text-sm font-bold text-white">
+                            {formatChordSymbol({
+                              root: cand.root,
+                              quality: cand.quality,
+                              tensions,
+                              bass: bassNote || null,
+                            })}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            {cand.isBorrowed && (
+                              <span className="rounded bg-fuchsia-500/40 px-1 py-0.5 text-[9px] font-bold text-fuchsia-100">
+                                借
+                              </span>
+                            )}
+                            <span
+                              className={`rounded px-1 py-0.5 text-[9px] font-bold ${fnBadge.className}`}
+                            >
+                              {fnBadge.label}
+                            </span>
+                          </div>
+                        </div>
+                        <span className="mt-0.5 line-clamp-1 text-[10px] text-slate-300/90">
+                          {isPreviewed ? 'もう一度タップで配置' : sug.reason}
                         </span>
-                      )}
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* All Diatonic Chords with T / SD / D Badges */}
+              <div>
+                <div className="mb-2 flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-300">ダイアトニック一覧</span>
+                  <div className="flex items-center gap-1.5 text-[10px]">
+                    <span className="rounded px-1.5 py-0.5 bg-sky-500/25 text-sky-200">T 安定</span>
+                    <span className="rounded px-1.5 py-0.5 bg-emerald-500/25 text-emerald-200">SD 展開</span>
+                    <span className="rounded px-1.5 py-0.5 bg-amber-500/25 text-amber-200">D 緊張</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {diatonicList.map((cand, idx) => {
+                    const candKey = `dia:${cand.root}:${cand.quality}:${cand.roman}`;
+                    const isPreviewed = previewed?.key === candKey;
+                    const fn = getDiatonicDegreeFunction(idx, effectiveKey);
+                    const fnBadge = FN_BADGE_STYLE[fn];
+                    const isRecommended = recommendedChordKeys.has(
+                      `${noteNameToPitchClass(cand.root)}:${cand.quality}`
+                    );
+                    return (
+                      <button
+                        key={candKey}
+                        type="button"
+                        onClick={() => handleTapCandidate(cand, candKey)}
+                        className={`relative flex flex-col items-center justify-center rounded-xl border py-2.5 text-center transition active:scale-95 ${
+                          isPreviewed
+                            ? 'border-emerald-400 bg-sky-500/30 ring-2 ring-emerald-400/70'
+                            : isRecommended
+                              ? 'border-amber-400/55 bg-sky-500/20 hover:bg-sky-500/30'
+                              : 'border-sky-500/30 bg-sky-500/12 hover:bg-sky-500/22'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1">
+                          <span className="text-[10px] font-medium text-sky-300/85">
+                            {cand.roman}
+                          </span>
+                          <span
+                            className={`rounded px-1 py-0.2 text-[9px] font-bold ${fnBadge.className}`}
+                          >
+                            {fnBadge.label}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 text-base font-bold text-white">
+                          {formatChordSymbol({
+                            root: cand.root,
+                            quality: cand.quality,
+                            tensions,
+                            bass: bassNote || null,
+                          })}
+                        </span>
+                        {isPreviewed ? (
+                          <span className="mt-1 rounded bg-emerald-400/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
+                            再タップで配置
+                          </span>
+                        ) : isRecommended ? (
+                          <span className="mt-0.5 text-[9px] font-semibold text-amber-300">
+                            ★おすすめ
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <ModifierPanel
@@ -512,6 +644,11 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                     {group.chords.map((cand, idx) => {
                       const candKey = `bor:${group.category}:${cand.root}:${cand.quality}:${idx}`;
                       const isPreviewed = previewed?.key === candKey;
+                      const fn = classifyChordFunction(cand, effectiveKey);
+                      const fnBadge = FN_BADGE_STYLE[fn];
+                      const isRecommended = recommendedChordKeys.has(
+                        `${noteNameToPitchClass(cand.root)}:${cand.quality}`
+                      );
                       return (
                         <button
                           key={candKey}
@@ -520,7 +657,9 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                           className={`flex flex-col items-start rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
                             isPreviewed
                               ? 'border-emerald-400 bg-fuchsia-500/30 ring-2 ring-emerald-400/70'
-                              : 'border-fuchsia-500/35 bg-fuchsia-500/10 hover:bg-fuchsia-500/20'
+                              : isRecommended
+                                ? 'border-amber-400/60 bg-fuchsia-500/18 hover:bg-fuchsia-500/25'
+                                : 'border-fuchsia-500/35 bg-fuchsia-500/10 hover:bg-fuchsia-500/20'
                           }`}
                         >
                           <div className="flex w-full items-center justify-between gap-1">
@@ -537,14 +676,21 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                                 再タップで配置
                               </span>
                             ) : (
-                              <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200">
-                                {cand.roman}
-                              </span>
+                              <div className="flex items-center gap-1">
+                                <span
+                                  className={`rounded px-1 py-0.5 text-[9px] font-bold ${fnBadge.className}`}
+                                >
+                                  {fnBadge.label}
+                                </span>
+                                <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200">
+                                  {cand.roman}
+                                </span>
+                              </div>
                             )}
                           </div>
                           {cand.hint && (
                             <span className="mt-1 line-clamp-1 text-[10px] text-slate-400">
-                              {cand.hint}
+                              {isRecommended ? `★ ${cand.hint}` : cand.hint}
                             </span>
                           )}
                         </button>
