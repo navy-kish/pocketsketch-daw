@@ -31,7 +31,7 @@ interface ScoreViewProps {
   pxPerQuarter: number;
   leftGutterWidth: number;
   scrollLeft: number;
-  onScrollLeftChange: (nextScrollLeft: number) => void;
+  onScrollLeftChange: (nextScrollLeft: number, isUserScroll?: boolean) => void;
   playheadTick: number;
   sizeMode: ScoreSizeMode;
   onChangeSizeMode: (mode: ScoreSizeMode) => void;
@@ -235,7 +235,7 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
     const sw = swipeRef.current;
     if (!sw || e.touches.length !== 1) return;
     const dx = sw.startX - e.touches[0].clientX;
-    onScrollLeftChange(Math.max(0, sw.startScrollLeft + dx));
+    onScrollLeftChange(Math.max(0, sw.startScrollLeft + dx), true);
   };
 
   const handleTouchEnd = () => {

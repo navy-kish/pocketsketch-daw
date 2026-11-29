@@ -59,8 +59,11 @@ interface ProjectStoreState {
   tool: EditorTool;
   gridTicks: GridTicks;
   scaleSnap: boolean;
+  scaleFold: boolean;
+  scrollMovesPlayhead: boolean;
   selectedNoteIds: string[];
   lastNoteDuration: number;
+  lastChordDurationBars: number;
   playScope: PlayScope;
   loopEnabled: boolean;
   metronomeEnabled: boolean;
@@ -129,8 +132,11 @@ interface ProjectStoreState {
   setTool: (tool: EditorTool) => void;
   setGridTicks: (grid: GridTicks) => void;
   setScaleSnap: (snap: boolean) => void;
+  setScaleFold: (fold: boolean) => void;
+  setScrollMovesPlayhead: (enabled: boolean) => void;
   setSelectedNoteIds: (ids: string[]) => void;
   setLastNoteDuration: (ticks: number) => void;
+  setLastChordDurationBars: (bars: number) => void;
   setPlayScope: (scope: PlayScope) => void;
   setLoopEnabled: (enabled: boolean) => void;
   setMetronomeEnabled: (enabled: boolean) => void;
@@ -148,9 +154,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
   tool: 'pencil',
   gridTicks: 240, // 1/8 note default
-  scaleSnap: false,
+  scaleSnap: true, // Scale input constraint ON by default
+  scaleFold: false, // Toggleable scale-only rows mode
+  scrollMovesPlayhead: false, // Toggleable scroll -> playhead sync mode
   selectedNoteIds: [],
   lastNoteDuration: 480,
+  lastChordDurationBars: 0.5, // 0.5-bar quick input default
   playScope: 'section',
   loopEnabled: true,
   metronomeEnabled: false,
@@ -470,10 +479,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     get().mutateCurrentProject((draft) => {
       const targetSec = draft.sections.find((s) => s.id === sec.id);
       if (!targetSec) return;
-      const maxTick = targetSec.bars * getTicksPerBar(draft.timeSignature, draft.ppq);
+      const ticksPerBar = getTicksPerBar(draft.timeSignature, draft.ppq);
+      const minStep = Math.min(PPQ, Math.round(ticksPerBar / 2));
+      const maxTick = targetSec.bars * ticksPerBar;
       const id = chordInput.id ?? makeId('ch');
-      const startTick = Math.max(0, Math.min(maxTick - PPQ, chordInput.startTick));
-      const durationTick = Math.max(PPQ, Math.min(maxTick - startTick, chordInput.durationTick));
+      const startTick = Math.max(0, Math.min(maxTick - minStep, chordInput.startTick));
+      const durationTick = Math.max(minStep, Math.min(maxTick - startTick, chordInput.durationTick));
       const endTick = startTick + durationTick;
 
       // Remove or trim overlapping chords cleanly
@@ -522,13 +533,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       const target = targetSec.chords.find((c) => c.id === chordId);
       if (!target) return;
 
-      const maxTick = targetSec.bars * getTicksPerBar(draft.timeSignature, draft.ppq);
+      const ticksPerBar = getTicksPerBar(draft.timeSignature, draft.ppq);
+      const minStep = Math.min(PPQ, Math.round(ticksPerBar / 2));
+      const maxTick = targetSec.bars * ticksPerBar;
       const nextStart = Math.max(
         0,
-        Math.min(maxTick - PPQ, patch.startTick ?? target.startTick)
+        Math.min(maxTick - minStep, patch.startTick ?? target.startTick)
       );
       const nextDur = Math.max(
-        PPQ,
+        minStep,
         Math.min(maxTick - nextStart, patch.durationTick ?? target.durationTick)
       );
       const nextEnd = nextStart + nextDur;
@@ -694,8 +707,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   setTool: (tool) => set({ tool }),
   setGridTicks: (gridTicks) => set({ gridTicks }),
   setScaleSnap: (scaleSnap) => set({ scaleSnap }),
+  setScaleFold: (scaleFold) => set({ scaleFold }),
+  setScrollMovesPlayhead: (scrollMovesPlayhead) => set({ scrollMovesPlayhead }),
   setSelectedNoteIds: (selectedNoteIds) => set({ selectedNoteIds }),
   setLastNoteDuration: (lastNoteDuration) => set({ lastNoteDuration }),
+  setLastChordDurationBars: (lastChordDurationBars) => set({ lastChordDurationBars }),
   setPlayScope: (playScope) => set({ playScope }),
   setLoopEnabled: (loopEnabled) => set({ loopEnabled }),
   setMetronomeEnabled: (metronomeEnabled) => set({ metronomeEnabled }),

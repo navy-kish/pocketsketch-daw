@@ -2,18 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   ChevronLeft,
+  ChevronRight,
   CopyPlus,
   Download,
   Eraser,
   Hand,
   Keyboard,
+  Link2,
+  ListFilter,
   Magnet,
   MousePointer2,
   Pencil,
   Play,
   Redo2,
   Repeat,
-  SkipBack,
   Sliders,
   Square,
   Trash2,
@@ -22,11 +24,12 @@ import {
 import { useProjectStore } from '../store/useProjectStore';
 import { audioEngine } from '../audio/audioEngine';
 import { SCALE_MAP } from '../theory/scales';
-import { PPQ, type ChordEvent, type GridTicks } from '../types/music';
+import { PPQ, getTicksPerBar, type ChordEvent, type GridTicks } from '../types/music';
 import { SectionBar } from './SectionBar';
 import { ChordTrack } from './ChordTrack';
 import { ScoreView, type ScoreSizeMode } from './ScoreView';
 import { PianoRoll } from './PianoRoll';
+import { BottomPlayheadBar } from './BottomPlayheadBar';
 import { ChordPickerSheet } from './ChordPickerSheet';
 import { MidiExportModal } from './MidiExportModal';
 import { SettingsModal } from './SettingsModal';
@@ -60,6 +63,8 @@ export const EditorView: React.FC = () => {
     tool,
     gridTicks,
     scaleSnap,
+    scaleFold,
+    scrollMovesPlayhead,
     selectedNoteIds,
     playScope,
     loopEnabled,
@@ -72,6 +77,8 @@ export const EditorView: React.FC = () => {
     setTool,
     setGridTicks,
     setScaleSnap,
+    setScaleFold,
+    setScrollMovesPlayhead,
     setPlayScope,
     setLoopEnabled,
     setMetronomeEnabled,
@@ -95,6 +102,8 @@ export const EditorView: React.FC = () => {
     startTick: number;
     existingChord?: ChordEvent;
   } | null>(null);
+
+  const wasPlayingBeforeScrubRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -132,6 +141,9 @@ export const EditorView: React.FC = () => {
 
   if (!project || !activeSection) return null;
 
+  const ticksPerBar = getTicksPerBar(project.timeSignature, PPQ);
+  const totalSectionTicks = activeSection.bars * ticksPerBar;
+
   const startPlaybackFrom = async (startTick: number) => {
     const st = useProjectStore.getState();
     setPlaybackState(true, startTick);
@@ -164,8 +176,6 @@ export const EditorView: React.FC = () => {
     await startPlaybackFrom(useProjectStore.getState().playheadTick);
   };
 
-  const wasPlayingBeforeScrubRef = useRef(false);
-
   const handleSeekPlayhead = (tick: number, commit = false) => {
     const currentlyPlaying = useProjectStore.getState().isPlaying;
     if (!commit) {
@@ -186,9 +196,55 @@ export const EditorView: React.FC = () => {
     }
   };
 
-  const handleStopAndRewind = () => {
-    audioEngine.stop();
-    setPlaybackState(false, 0);
+  // Step playhead backward / forward by 1 bar and keep it in view
+  const handleStepBar = (deltaBars: -1 | 1) => {
+    const cur = useProjectStore.getState().playheadTick;
+    const currentBarStart = Math.floor(cur / ticksPerBar) * ticksPerBar;
+    let targetTick: number;
+    if (deltaBars < 0 && cur > currentBarStart + PPQ * 0.25) {
+      // If mid-bar, snap cleanly to start of current bar first; otherwise previous bar
+      targetTick = currentBarStart;
+    } else {
+      targetTick = Math.max(
+        0,
+        Math.min(Math.max(0, totalSectionTicks - ticksPerBar), currentBarStart + deltaBars * ticksPerBar)
+      );
+    }
+
+    const wasPlaying = useProjectStore.getState().isPlaying;
+    setPlayheadTick(targetTick);
+
+    // Scroll timeline to bring target bar nicely into view
+    const targetX = (targetTick / PPQ) * pxPerQuarter;
+    setScrollLeft(Math.max(0, targetX - 16));
+
+    if (wasPlaying) {
+      startPlaybackFrom(targetTick);
+    }
+  };
+
+  // Scroll -> Playhead sync mode handler
+  const handleScrollLeftChange = (nextScrollLeft: number, isUserScroll = false) => {
+    const clampedScroll = Math.max(0, nextScrollLeft);
+    setScrollLeft(clampedScroll);
+
+    const st = useProjectStore.getState();
+    if (isUserScroll && st.scrollMovesPlayhead && !st.isPlaying) {
+      const rawTick = (clampedScroll / pxPerQuarter) * PPQ;
+      // Snap to nearest beat/half-bar at left edge of viewport
+      const snapped = Math.max(
+        0,
+        Math.min(Math.max(0, totalSectionTicks - PPQ), Math.round(rawTick / PPQ) * PPQ)
+      );
+      if (snapped !== st.playheadTick) {
+        setPlayheadTick(snapped);
+      }
+    }
+  };
+
+  const handleJumpScrollToPlayhead = () => {
+    const px = (useProjectStore.getState().playheadTick / PPQ) * pxPerQuarter;
+    setScrollLeft(Math.max(0, px - 24));
   };
 
   const handleBack = () => {
@@ -205,7 +261,7 @@ export const EditorView: React.FC = () => {
 
   return (
     <div className="flex h-full flex-col bg-slate-950 text-slate-100 safe-top safe-bottom">
-      {/* Row 1: Ultra-Slim Top Header (low-frequency controls only) */}
+      {/* Row 1: Ultra-Slim Top Header */}
       <header className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
@@ -263,14 +319,14 @@ export const EditorView: React.FC = () => {
       {/* Row 2: Section Bar */}
       <SectionBar />
 
-      {/* Row 3: Bar Ruler + Chord Track (swipeable horizontally) */}
+      {/* Row 3: Upper Bar Ruler + 0.5-bar Chord Track */}
       <ChordTrack
         section={activeSection}
         timeSignature={project.timeSignature}
         pxPerQuarter={pxPerQuarter}
         leftGutterWidth={LEFT_GUTTER_WIDTH}
         scrollLeft={scrollLeft}
-        onScrollLeftChange={setScrollLeft}
+        onScrollLeftChange={handleScrollLeftChange}
         playheadTick={playheadTick}
         onSelectSlot={(startTick, existingChord) =>
           setChordPickerTarget({ startTick, existingChord })
@@ -278,7 +334,7 @@ export const EditorView: React.FC = () => {
         onSeekPlayhead={handleSeekPlayhead}
       />
 
-      {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View (swipeable horizontally) */}
+      {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View */}
       <ScoreView
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -286,13 +342,13 @@ export const EditorView: React.FC = () => {
         pxPerQuarter={pxPerQuarter}
         leftGutterWidth={LEFT_GUTTER_WIDTH}
         scrollLeft={scrollLeft}
-        onScrollLeftChange={setScrollLeft}
+        onScrollLeftChange={handleScrollLeftChange}
         playheadTick={playheadTick}
         sizeMode={scoreSize}
         onChangeSizeMode={setScoreSize}
       />
 
-      {/* Row 5: Maximized Mobile-Friendly Piano Roll */}
+      {/* Row 5: Scale-Guided & Foldable Piano Roll */}
       <PianoRoll
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -301,15 +357,27 @@ export const EditorView: React.FC = () => {
         onZoomChange={setPxPerQuarter}
         leftGutterWidth={LEFT_GUTTER_WIDTH}
         scrollLeft={scrollLeft}
-        onScrollLeftChange={setScrollLeft}
+        onScrollLeftChange={handleScrollLeftChange}
         playheadTick={playheadTick}
         isPlaying={isPlaying}
       />
 
-      {/* Contextual Selection Quick Bar (pops up right in thumb reach) */}
+      {/* Row 6: Bottom Playhead Scrub Bar (Right in Thumb Reach!) */}
+      <BottomPlayheadBar
+        section={activeSection}
+        timeSignature={project.timeSignature}
+        pxPerQuarter={pxPerQuarter}
+        leftGutterWidth={LEFT_GUTTER_WIDTH}
+        scrollLeft={scrollLeft}
+        onScrollLeftChange={handleScrollLeftChange}
+        playheadTick={playheadTick}
+        onSeekPlayhead={handleSeekPlayhead}
+        onJumpScrollToPlayhead={handleJumpScrollToPlayhead}
+      />
+
+      {/* Contextual Selection Quick Bar */}
       {selectedNotes.length > 0 && (
         <div className="space-y-1.5 border-t border-emerald-500/35 bg-emerald-950/60 px-2.5 py-2 text-[11px] backdrop-blur">
-          {/* Quick one-tap duration & delete */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
               <span className="mr-0.5 font-bold text-emerald-300">長さ:</span>
@@ -337,7 +405,6 @@ export const EditorView: React.FC = () => {
             </button>
           </div>
 
-          {/* Pitch, harmony, duplicate, velocity */}
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
               <button
@@ -390,13 +457,13 @@ export const EditorView: React.FC = () => {
 
       {/* Bottom 2-Row Thumb Dock (Right-Hand Thumb Optimized!) */}
       <footer className="border-t border-slate-800 bg-slate-900/95 px-2 pt-1.5 pb-2 shadow-[0_-6px_20px_rgba(0,0,0,0.4)]">
-        {/* Dock Row 1: Editing Tools & Snap */}
-        <div className="flex items-center justify-between gap-1.5 pb-1.5">
+        {/* Dock Row 1: Editing Tools & Scale Controls */}
+        <div className="flex items-center justify-between gap-1 pb-1.5">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setTool('pan')}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition active:scale-95 ${
+              className={`flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-semibold transition active:scale-95 ${
                 tool === 'pan'
                   ? 'bg-amber-400 text-slate-950'
                   : 'bg-slate-800 text-slate-300'
@@ -404,7 +471,7 @@ export const EditorView: React.FC = () => {
               title="移動・スクロール専用モード"
             >
               <Hand className="h-3.5 w-3.5" />
-              <span>移動</span>
+              <span className="hidden sm:inline">移動</span>
             </button>
             <button
               type="button"
@@ -422,7 +489,7 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => setTool('select')}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-semibold transition active:scale-95 ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 sm:w-auto sm:gap-1 sm:px-2 ${
                 tool === 'select'
                   ? 'bg-emerald-400 text-slate-950'
                   : 'bg-slate-800 text-slate-300'
@@ -430,7 +497,7 @@ export const EditorView: React.FC = () => {
               title="範囲選択モード"
             >
               <MousePointer2 className="h-3.5 w-3.5" />
-              <span className="hidden xs:inline sm:inline">選択</span>
+              <span className="hidden sm:inline">選択</span>
             </button>
             <button
               type="button"
@@ -450,7 +517,7 @@ export const EditorView: React.FC = () => {
             <select
               value={gridTicks}
               onChange={(e) => setGridTicks(Number(e.target.value) as GridTicks)}
-              className="h-9 rounded-xl border border-slate-700 bg-slate-800 px-2 text-xs font-semibold text-slate-200"
+              className="h-9 rounded-xl border border-slate-700 bg-slate-800 px-1.5 text-[11px] font-semibold text-slate-200"
               title="グリッド分解能"
             >
               {GRID_OPTIONS.map((g) => (
@@ -460,17 +527,34 @@ export const EditorView: React.FC = () => {
               ))}
             </select>
 
+            {/* Scale Input Restriction (Snap) Toggle */}
             <button
               type="button"
               onClick={() => setScaleSnap(!scaleSnap)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`flex h-9 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
                 scaleSnap
                   ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60'
                   : 'bg-slate-800 text-slate-400'
               }`}
-              title="スケール吸着 ON/OFF"
+              title="スケール入力制限 ON/OFF（OFFで自由入力）"
             >
-              <Magnet className="h-4 w-4" />
+              <Magnet className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">制限</span>
+            </button>
+
+            {/* Scale Fold (Show Scale-Only Rows) Toggle */}
+            <button
+              type="button"
+              onClick={() => setScaleFold(!scaleFold)}
+              className={`flex h-9 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
+                scaleFold
+                  ? 'bg-fuchsia-500/30 text-fuchsia-200 ring-1 ring-fuchsia-400/70'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+              title="スケール音のみ表示（Fold）切替"
+            >
+              <ListFilter className="h-3.5 w-3.5" />
+              <span>絞込</span>
             </button>
 
             <button
@@ -486,14 +570,14 @@ export const EditorView: React.FC = () => {
           </div>
         </div>
 
-        {/* Dock Row 2 (Bottom-most): Right-Thumb Priority Transport & Undo/Redo */}
-        <div className="flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-1.5">
-          {/* Left: Playback Mode Toggles */}
+        {/* Dock Row 2 (Bottom-most): Left Toggles + Right-Thumb Priority Controls */}
+        <div className="flex items-center justify-between gap-1 border-t border-slate-800/80 pt-1.5">
+          {/* Left: Playback Mode & Scroll-Sync Toggles */}
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setPlayScope(playScope === 'section' ? 'all' : 'section')}
-              className={`h-10 rounded-xl border px-2.5 text-xs font-semibold transition active:scale-95 ${
+              className={`h-10 rounded-xl border px-2 text-[11px] font-semibold transition active:scale-95 ${
                 playScope === 'all'
                   ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200'
                   : 'border-slate-700 bg-slate-800 text-slate-300'
@@ -506,66 +590,103 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => setLoopEnabled(!loopEnabled)}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`flex h-10 w-8 items-center justify-center rounded-xl transition active:scale-95 ${
                 loopEnabled
                   ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/50'
                   : 'bg-slate-800 text-slate-500'
               }`}
               title="ループ再生"
             >
-              <Repeat className="h-4 w-4" />
+              <Repeat className="h-3.5 w-3.5" />
             </button>
 
             <button
               type="button"
               onClick={() => setMetronomeEnabled(!metronomeEnabled)}
-              className={`flex h-10 w-10 items-center justify-center rounded-xl transition active:scale-95 ${
+              className={`flex h-10 w-8 items-center justify-center rounded-xl transition active:scale-95 ${
                 metronomeEnabled
                   ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/50'
                   : 'bg-slate-800 text-slate-500'
               }`}
               title="メトロノーム"
             >
-              <Bell className="h-4 w-4" />
+              <Bell className="h-3.5 w-3.5" />
+            </button>
+
+            {/* Scroll -> Playhead Sync Mode Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !scrollMovesPlayhead;
+                setScrollMovesPlayhead(next);
+                if (next && !isPlaying) {
+                  // Immediately align playhead with current viewport position
+                  const rawTick = (scrollLeft / pxPerQuarter) * PPQ;
+                  const snapped = Math.max(
+                    0,
+                    Math.min(Math.max(0, totalSectionTicks - PPQ), Math.round(rawTick / PPQ) * PPQ)
+                  );
+                  setPlayheadTick(snapped);
+                }
+              }}
+              className={`flex h-10 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
+                scrollMovesPlayhead
+                  ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/70'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+              title="スクロール連動モード：横スクロールすると再生バーが自動で付いてきます"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">連動</span>
             </button>
           </div>
 
-          {/* Right (Right-Hand Thumb Zone): Undo / Redo / Rewind / BIG Play-Stop */}
-          <div className="flex items-center gap-1.5">
+          {/* Right (Right-Hand Thumb Zone): Undo / Redo / -1Bar / +1Bar / BIG Play */}
+          <div className="flex items-center gap-1">
             <button
               type="button"
               disabled={past.length === 0}
               onClick={undo}
-              className="flex h-10 items-center gap-1 rounded-xl bg-slate-800 px-2.5 text-xs font-semibold text-slate-100 active:scale-95 disabled:opacity-30"
+              className="flex h-10 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30"
               title="元に戻す (Undo)"
             >
               <Undo2 className="h-4 w-4" />
-              <span className="hidden sm:inline">戻す</span>
             </button>
 
             <button
               type="button"
               disabled={future.length === 0}
               onClick={redo}
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
+              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
               title="やり直す (Redo)"
             >
-              <Redo2 className="h-4 w-4" />
+              <Redo2 className="h-3.5 w-3.5" />
             </button>
 
             <button
               type="button"
-              onClick={handleStopAndRewind}
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-slate-200 active:scale-95"
-              title="先頭へ戻る（頭出し）"
+              onClick={() => handleStepBar(-1)}
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-2 text-[11px] font-bold text-slate-100 active:scale-95"
+              title="1小節戻る"
             >
-              <SkipBack className="h-4 w-4" />
+              <ChevronLeft className="h-4 w-4 -mr-0.5" />
+              <span>1</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleStepBar(1)}
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-2 text-[11px] font-bold text-slate-100 active:scale-95"
+              title="1小節進む"
+            >
+              <span>1</span>
+              <ChevronRight className="h-4 w-4 -ml-0.5" />
             </button>
 
             <button
               type="button"
               onClick={togglePlay}
-              className={`flex h-10 min-w-[68px] items-center justify-center gap-1 rounded-xl px-3.5 text-xs font-bold shadow-lg transition active:scale-95 ${
+              className={`flex h-10 min-w-[60px] items-center justify-center gap-1 rounded-xl px-3 text-xs font-bold shadow-lg transition active:scale-95 ${
                 isPlaying
                   ? 'bg-amber-400 text-slate-950 shadow-amber-500/25'
                   : 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'

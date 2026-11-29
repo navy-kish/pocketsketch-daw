@@ -7,15 +7,14 @@ import {
   type Section,
   type TimeSignatureSpec,
 } from '../types/music';
-import { getScalePitchClasses, snapMidiToScale } from '../theory/scales';
+import { getScalePitchClasses, noteNameToPitchClass, snapMidiToScale } from '../theory/scales';
 import { getChordPitchClasses } from '../theory/voicing';
 import { audioEngine } from '../audio/audioEngine';
 import { useProjectStore } from '../store/useProjectStore';
 
 const MIN_MIDI = 48; // C3
 const MAX_MIDI = 91; // G6
-const TOTAL_KEYS = MAX_MIDI - MIN_MIDI + 1;
-const ROW_HEIGHT = 28; // Comfortable mobile touch target
+const ROW_HEIGHT = 28;
 const BLACK_KEY_PCS = new Set([1, 3, 6, 8, 10]);
 const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const TAP_MOVE_THRESHOLD_PX = 10;
@@ -29,7 +28,7 @@ interface PianoRollProps {
   onZoomChange: (nextPxPerQuarter: number) => void;
   leftGutterWidth: number;
   scrollLeft: number;
-  onScrollLeftChange: (scrollLeft: number) => void;
+  onScrollLeftChange: (scrollLeft: number, isUserScroll?: boolean) => void;
   playheadTick: number;
   isPlaying: boolean;
 }
@@ -41,7 +40,7 @@ type DragState =
       anchorNoteId: string;
       startX: number;
       startY: number;
-      initialPositions: Map<string, { startTick: number; midi: number }>;
+      initialPositions: Map<string, { startTick: number; midi: number; rowIdx: number }>;
       lastPreviewMidi: number;
       moved: boolean;
       historyRecorded: boolean;
@@ -73,8 +72,8 @@ interface PendingTap {
 }
 
 interface FloatingBadge {
-  x: number; // canvas local x
-  y: number; // canvas local y
+  x: number;
+  y: number;
   label: string;
   subLabel: string;
   accent: 'chord' | 'scale' | 'borrowed';
@@ -108,6 +107,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     tool,
     gridTicks,
     scaleSnap,
+    scaleFold,
     selectedNoteIds,
     lastNoteDuration,
     addNote,
@@ -123,9 +123,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const pendingTapRef = useRef<PendingTap | null>(null);
   const lastTapRef = useRef<{ noteId: string; time: number } | null>(null);
   const manualScrollUntilRef = useRef<number>(0);
+  const programmaticScrollRef = useRef<boolean>(false);
   const badgeTimerRef = useRef<number | null>(null);
 
-  // Two-finger pinch zoom state
   const pinchRef = useRef<{
     active: boolean;
     startDistX: number;
@@ -143,18 +143,69 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
   const totalTicks = section.bars * ticksPerBar;
   const gridWidth = Math.max(320, (totalTicks / PPQ) * pxPerQuarter);
-  const gridHeight = TOTAL_KEYS * ROW_HEIGHT;
 
+  const rootPc = useMemo(() => noteNameToPitchClass(effectiveKey.root), [effectiveKey.root]);
   const scalePcs = useMemo(() => new Set(getScalePitchClasses(effectiveKey)), [effectiveKey]);
   const selectedSet = useMemo(() => new Set(selectedNoteIds), [selectedNoteIds]);
 
+  // Visible pitch rows (top-to-bottom descending).
+  // In scaleFold mode: show scale notes + any existing melody note pitches so nothing ever disappears!
+  const visibleMidis = useMemo(() => {
+    const existingNoteMidis = new Set(section.melodyNotes.map((n) => n.midi));
+    const list: number[] = [];
+    for (let m = MAX_MIDI; m >= MIN_MIDI; m--) {
+      if (!scaleFold || scalePcs.has(m % 12) || existingNoteMidis.has(m)) {
+        list.push(m);
+      }
+    }
+    return list;
+  }, [scaleFold, scalePcs, section.melodyNotes]);
+
+  const midiToRowIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    visibleMidis.forEach((m, idx) => map.set(m, idx));
+    return map;
+  }, [visibleMidis]);
+
+  const gridHeight = visibleMidis.length * ROW_HEIGHT;
+
   const tickToX = useCallback((tick: number) => (tick / PPQ) * pxPerQuarter, [pxPerQuarter]);
   const xToTick = useCallback((x: number) => (x / pxPerQuarter) * PPQ, [pxPerQuarter]);
-  const midiToY = (midi: number) => (MAX_MIDI - midi) * ROW_HEIGHT;
-  const yToMidi = (y: number) => {
-    const raw = MAX_MIDI - Math.floor(y / ROW_HEIGHT);
-    return Math.max(MIN_MIDI, Math.min(MAX_MIDI, raw));
-  };
+
+  const midiToY = useCallback(
+    (midi: number) => {
+      const idx = midiToRowIndex.get(midi);
+      return idx !== undefined ? idx * ROW_HEIGHT : -ROW_HEIGHT;
+    },
+    [midiToRowIndex]
+  );
+
+  const yToRowIndex = useCallback(
+    (y: number) => Math.max(0, Math.min(visibleMidis.length - 1, Math.floor(y / ROW_HEIGHT))),
+    [visibleMidis.length]
+  );
+
+  const yToMidi = useCallback(
+    (y: number) => visibleMidis[yToRowIndex(y)] ?? 60,
+    [visibleMidis, yToRowIndex]
+  );
+
+  // Smart scale constraint: snaps to scale, while still allowing active borrowed chord tones!
+  const constrainPitch = useCallback(
+    (midi: number, tick: number) => {
+      if (!scaleSnap) return midi;
+      const pc = ((midi % 12) + 12) % 12;
+      if (scalePcs.has(pc)) return midi;
+      const activeChord = section.chords.find(
+        (c) => tick >= c.startTick && tick < c.startTick + c.durationTick
+      );
+      if (activeChord && activeChord.isBorrowed && getChordPitchClasses(activeChord).includes(pc)) {
+        return midi;
+      }
+      return snapMidiToScale(midi, effectiveKey);
+    },
+    [scaleSnap, scalePcs, section.chords, effectiveKey]
+  );
 
   const snapTick = useCallback(
     (t: number) => {
@@ -195,6 +246,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       } else if (!inScale) {
         sub += ' • スケール外';
         accent = 'borrowed';
+      } else if (pc === rootPc) {
+        sub += ' • ルート音';
       }
 
       setFloatingBadge({
@@ -212,24 +265,29 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         }, autoHideMs);
       }
     },
-    [scalePcs, section.chords, tickToX]
+    [scalePcs, rootPc, section.chords, tickToX, midiToY]
   );
 
-  // Initial vertical scroll to C4..C6 sweet spot
+  // Initial vertical scroll to around C5
   useEffect(() => {
     const sc = scrollContainerRef.current;
     if (!sc) return;
-    const d5Row = MAX_MIDI - 76;
-    sc.scrollTop = Math.max(0, d5Row * ROW_HEIGHT - 24);
-  }, [section.id]);
+    let targetRow = visibleMidis.findIndex((m) => m <= 76);
+    if (targetRow < 0) targetRow = 0;
+    sc.scrollTop = Math.max(0, targetRow * ROW_HEIGHT - 24);
+  }, [section.id, scaleFold]);
 
-  // Keep external scrollLeft synced (e.g., from ChordTrack / ScoreView swipe)
+  // Keep external scrollLeft synced
   useEffect(() => {
     const sc = scrollContainerRef.current;
     if (!sc) return;
     const clamped = Math.max(0, Math.min(Math.max(0, sc.scrollWidth - sc.clientWidth), scrollLeft));
     if (Math.abs(sc.scrollLeft - clamped) > 1.5) {
+      programmaticScrollRef.current = true;
       sc.scrollLeft = clamped;
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
     }
   }, [scrollLeft]);
 
@@ -243,20 +301,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const px = tickToX(playheadTick);
     if (px < sc.scrollLeft || px > sc.scrollLeft + viewW * 0.85) {
       const target = Math.max(0, px - viewW * 0.18);
+      programmaticScrollRef.current = true;
       sc.scrollLeft = target;
-      onScrollLeftChange(target);
+      onScrollLeftChange(target, false);
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
     }
   }, [isPlaying, playheadTick, leftGutterWidth, tickToX, onScrollLeftChange]);
 
-  // Non-passive touch listeners for selective preventDefault (ONLY during active note drag, marquee, or 2-finger pinch)
-  // Empty grid swipes & Pan mode NEVER call preventDefault -> silky smooth native iOS inertia scrolling!
+  // Non-passive touch listeners for selective preventDefault
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length >= 2) {
-        // Cancel any single-finger edit/tap and enter 2-finger pinch zoom
         dragRef.current = null;
         pendingTapRef.current = null;
         setMarqueeRect(null);
@@ -289,7 +349,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         return;
       }
 
-      // Block native scroll ONLY when actively dragging an existing note or marquee selection
       if (dragRef.current !== null) {
         e.preventDefault();
       }
@@ -313,7 +372,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     };
   }, [pxPerQuarter, onZoomChange]);
 
-  // Draw Canvas
+  // Draw Canvas with strong scale emphasis & tonic guide
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -326,43 +385,70 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, gridWidth, gridHeight);
 
-    // 1. Pitch rows background (scale highlighting)
-    for (let midi = MIN_MIDI; midi <= MAX_MIDI; midi++) {
-      const y = midiToY(midi);
+    // 1. Pitch rows background (strong contrast between root / scale / out-of-scale)
+    visibleMidis.forEach((midi, rowIdx) => {
+      const y = rowIdx * ROW_HEIGHT;
       const pc = midi % 12;
       const inScale = scalePcs.has(pc);
-      const isBlack = BLACK_KEY_PCS.has(pc);
+      const isRoot = pc === rootPc;
       const isC = pc === 0;
 
-      if (inScale) {
-        ctx.fillStyle = isBlack ? '#152036' : '#1a2842';
+      if (isRoot) {
+        ctx.fillStyle = '#213659'; // Tonic row clearly highlighted
+      } else if (inScale) {
+        ctx.fillStyle = rowIdx % 2 === 0 ? '#182640' : '#152239';
       } else {
-        ctx.fillStyle = isBlack ? '#0b101d' : '#0f172a';
+        ctx.fillStyle = '#070b14'; // Out-of-scale strongly dimmed
       }
       ctx.fillRect(0, y, gridWidth, ROW_HEIGHT);
 
-      ctx.strokeStyle = isC ? '#3b4c66' : '#1e293b';
-      ctx.lineWidth = isC ? 1.3 : 0.6;
+      // Subtle diagonal stripe on out-of-scale rows when input constraint is ON
+      if (!inScale && scaleSnap) {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let sx = -ROW_HEIGHT; sx < gridWidth + ROW_HEIGHT; sx += 16) {
+          ctx.moveTo(sx, y + ROW_HEIGHT);
+          ctx.lineTo(sx + ROW_HEIGHT, y);
+        }
+        ctx.stroke();
+      }
+
+      // Tonic left accent stripe
+      if (isRoot) {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.fillRect(0, y, 4, ROW_HEIGHT);
+      }
+
+      // Horizontal row divider
+      ctx.strokeStyle = isRoot
+        ? 'rgba(56, 189, 248, 0.45)'
+        : isC
+          ? '#3b4c66'
+          : inScale
+            ? '#24344e'
+            : '#111827';
+      ctx.lineWidth = isRoot || isC ? 1.2 : 0.6;
       ctx.beginPath();
       ctx.moveTo(0, y + ROW_HEIGHT);
       ctx.lineTo(gridWidth, y + ROW_HEIGHT);
       ctx.stroke();
-    }
+    });
 
-    // 2. Active Chord Tone Highlights (adapts automatically to borrowed chords)
+    // 2. Active Chord Tone Highlights (adapts automatically to borrowed chords!)
     for (const ch of section.chords) {
       const chordPcs = new Set(getChordPitchClasses(ch));
       const x = tickToX(ch.startTick);
       const w = tickToX(ch.durationTick);
       ctx.fillStyle = ch.isBorrowed
-        ? 'rgba(217, 70, 239, 0.16)'
-        : 'rgba(56, 189, 248, 0.13)';
+        ? 'rgba(217, 70, 239, 0.20)'
+        : 'rgba(56, 189, 248, 0.16)';
 
-      for (let midi = MIN_MIDI; midi <= MAX_MIDI; midi++) {
+      visibleMidis.forEach((midi, rowIdx) => {
         if (chordPcs.has(midi % 12)) {
-          ctx.fillRect(x, midiToY(midi) + 1, w, ROW_HEIGHT - 2);
+          ctx.fillRect(x, rowIdx * ROW_HEIGHT + 1, w, ROW_HEIGHT - 2);
         }
-      }
+      });
     }
 
     // 3. Vertical grid lines
@@ -374,7 +460,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       ctx.strokeStyle = isBar
         ? '#475569'
         : isBeat
-          ? '#283548'
+          ? '#2a3950'
           : 'rgba(51, 65, 85, 0.35)';
       ctx.lineWidth = isBar ? 1.5 : isBeat ? 1 : 0.6;
       ctx.beginPath();
@@ -385,9 +471,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
     // 4. Melody notes
     for (const note of section.melodyNotes) {
-      if (note.midi < MIN_MIDI || note.midi > MAX_MIDI) continue;
+      const rowIdx = midiToRowIndex.get(note.midi);
+      if (rowIdx === undefined) continue;
       const x = tickToX(note.startTick) + 1;
-      const y = midiToY(note.midi) + 2;
+      const y = rowIdx * ROW_HEIGHT + 2;
       const w = Math.max(12, tickToX(note.durationTick) - 2);
       const h = ROW_HEIGHT - 4;
       const isSelected = selectedSet.has(note.id);
@@ -397,16 +484,16 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (isSelected) {
         ctx.fillStyle = '#34d399';
       } else if (!inScale) {
-        ctx.fillStyle = `rgba(217, 70, 239, ${0.55 + velRatio * 0.42})`;
+        ctx.fillStyle = `rgba(217, 70, 239, ${0.6 + velRatio * 0.38})`;
       } else {
-        ctx.fillStyle = `rgba(56, 189, 248, ${0.55 + velRatio * 0.42})`;
+        ctx.fillStyle = `rgba(56, 189, 248, ${0.6 + velRatio * 0.38})`;
       }
 
       ctx.beginPath();
       ctx.roundRect(x, y, w, h, 5);
       ctx.fill();
 
-      ctx.strokeStyle = isSelected ? '#ecfdf5' : 'rgba(255,255,255,0.38)';
+      ctx.strokeStyle = isSelected ? '#ecfdf5' : 'rgba(255,255,255,0.4)';
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.stroke();
 
@@ -434,7 +521,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   }, [
     gridWidth,
     gridHeight,
+    visibleMidis,
+    midiToRowIndex,
     scalePcs,
+    rootPc,
+    scaleSnap,
     section.chords,
     section.melodyNotes,
     selectedSet,
@@ -451,8 +542,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   ): { note: MelodyNote; isResizeHandle: boolean } | null => {
     for (let i = section.melodyNotes.length - 1; i >= 0; i--) {
       const n = section.melodyNotes[i];
+      const rowIdx = midiToRowIndex.get(n.midi);
+      if (rowIdx === undefined) continue;
       const nx = tickToX(n.startTick);
-      const ny = midiToY(n.midi);
+      const ny = rowIdx * ROW_HEIGHT;
       const nw = Math.max(16, tickToX(n.durationTick));
       if (x >= nx - 3 && x <= nx + nw + 5 && y >= ny - 3 && y <= ny + ROW_HEIGHT + 3) {
         const handleZone = Math.min(20, Math.max(11, nw * 0.35));
@@ -475,7 +568,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (pinchRef.current.active) return;
 
-    // Pan mode: 100% pure scrolling, zero accidental edits
     if (tool === 'pan') {
       manualScrollUntilRef.current = performance.now() + 2500;
       return;
@@ -485,9 +577,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     const hit = hitTestNote(x, y);
 
     if (tool === 'eraser') {
-      if (hit) {
-        deleteNotes([hit.note.id]);
-      }
+      if (hit) deleteNotes([hit.note.id]);
       return;
     }
 
@@ -506,10 +596,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             historyRecorded: false,
           };
         } else {
-          const initialPositions = new Map<string, { startTick: number; midi: number }>();
+          const initialPositions = new Map<
+            string,
+            { startTick: number; midi: number; rowIdx: number }
+          >();
           section.melodyNotes.forEach((n) => {
             if (idsToMove.includes(n.id)) {
-              initialPositions.set(n.id, { startTick: n.startTick, midi: n.midi });
+              initialPositions.set(n.id, {
+                startTick: n.startTick,
+                midi: n.midi,
+                rowIdx: midiToRowIndex.get(n.midi) ?? 0,
+              });
             }
           });
           dragRef.current = {
@@ -541,10 +638,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       return;
     }
 
-    // Pencil mode:
-    // - Hit existing note => capture & edit (move / resize / double-tap delete)
-    // - Hit empty grid => DO NOT capture! Record pendingTap so swiping scrolls natively,
-    //   and a short stationary tap places a note on pointerUp.
+    // Pencil mode
     if (hit) {
       const now = performance.now();
       if (
@@ -574,10 +668,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         };
         showPitchBadge(hit.note.midi, hit.note.startTick, hit.note.durationTick);
       } else {
-        const initialPositions = new Map<string, { startTick: number; midi: number }>();
+        const initialPositions = new Map<
+          string,
+          { startTick: number; midi: number; rowIdx: number }
+        >();
         section.melodyNotes.forEach((n) => {
           if (idsToUse.includes(n.id)) {
-            initialPositions.set(n.id, { startTick: n.startTick, midi: n.midi });
+            initialPositions.set(n.id, {
+              startTick: n.startTick,
+              midi: n.midi,
+              rowIdx: midiToRowIndex.get(n.midi) ?? 0,
+            });
           }
         });
         dragRef.current = {
@@ -597,7 +698,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       return;
     }
 
-    // Empty grid: allow native scroll, prepare tap-to-create on pointerUp
+    // Empty grid: allow native scroll, place note on stationary tap
     pendingTapRef.current = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
@@ -611,7 +712,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (pinchRef.current.active) return;
 
-    // Check pending tap cancellation if finger moved (user is scrolling!)
     if (pendingTapRef.current && pendingTapRef.current.pointerId === e.pointerId) {
       const dist = Math.hypot(
         e.clientX - pendingTapRef.current.startClientX,
@@ -639,8 +739,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
 
       const hits = section.melodyNotes
         .filter((n) => {
+          const rowIdx = midiToRowIndex.get(n.midi);
+          if (rowIdx === undefined) return false;
           const nx = tickToX(n.startTick);
-          const ny = midiToY(n.midi);
+          const ny = rowIdx * ROW_HEIGHT;
           const nw = tickToX(n.durationTick);
           return nx < rx + rw && nx + nw > rx && ny < ry + rh && ny + ROW_HEIGHT > ry;
         })
@@ -678,7 +780,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       drag.moved = true;
 
       const deltaTicks = snapTick(xToTick(dx) + 100000) - snapTick(100000);
-      const deltaSemis = -Math.round(dy / ROW_HEIGHT);
+      const deltaRows = Math.round(dy / ROW_HEIGHT);
+
+      const resolveMovedMidi = (
+        init: { startTick: number; midi: number; rowIdx: number },
+        nextStart: number
+      ) => {
+        if (scaleFold) {
+          const nextRow = Math.max(0, Math.min(visibleMidis.length - 1, init.rowIdx + deltaRows));
+          return visibleMidis[nextRow] ?? init.midi;
+        }
+        const rawMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, init.midi - deltaRows));
+        return constrainPitch(rawMidi, nextStart);
+      };
 
       const anchorInit = drag.initialPositions.get(drag.anchorNoteId);
       let badgeMidi = drag.lastPreviewMidi;
@@ -686,8 +800,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       let badgeDur = lastNoteDuration;
 
       if (anchorInit) {
-        let previewMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, anchorInit.midi + deltaSemis));
-        if (scaleSnap) previewMidi = snapMidiToScale(previewMidi, effectiveKey);
+        const anchorStart = Math.max(0, Math.min(totalTicks - 120, anchorInit.startTick + deltaTicks));
+        const previewMidi = resolveMovedMidi(anchorInit, anchorStart);
         badgeMidi = previewMidi;
         if (previewMidi !== drag.lastPreviewMidi) {
           drag.lastPreviewMidi = previewMidi;
@@ -701,9 +815,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
         for (const n of notes) {
           const init = drag.initialPositions.get(n.id);
           if (!init) continue;
-          const nextStart = Math.max(0, Math.min(totalTicks - n.durationTick, init.startTick + deltaTicks));
-          let nextMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, init.midi + deltaSemis));
-          if (scaleSnap) nextMidi = snapMidiToScale(nextMidi, effectiveKey);
+          const nextStart = Math.max(
+            0,
+            Math.min(totalTicks - n.durationTick, init.startTick + deltaTicks)
+          );
+          const nextMidi = resolveMovedMidi(init, nextStart);
           n.startTick = nextStart;
           n.midi = nextMidi;
           if (n.id === drag.anchorNoteId) {
@@ -718,21 +834,18 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // Finalize tap-to-place on empty grid if user did not scroll
     if (pendingTapRef.current && pendingTapRef.current.pointerId === e.pointerId) {
       const tap = pendingTapRef.current;
       pendingTapRef.current = null;
       const dist = Math.hypot(e.clientX - tap.startClientX, e.clientY - tap.startClientY);
       const elapsed = performance.now() - tap.time;
       if (dist < TAP_MOVE_THRESHOLD_PX && elapsed < TAP_MAX_DURATION_MS && tool === 'pencil') {
-        let midi = yToMidi(tap.localY);
-        if (scaleSnap) {
-          midi = snapMidiToScale(midi, effectiveKey);
-        }
         const startTick = Math.min(
           totalTicks - Math.max(120, gridTicks),
           snapFloorTick(xToTick(tap.localX))
         );
+        const rawMidi = yToMidi(tap.localY);
+        const midi = scaleFold ? rawMidi : constrainPitch(rawMidi, startTick);
         const dur = Math.min(totalTicks - startTick, Math.max(gridTicks, lastNoteDuration));
         const created = addNote({
           midi,
@@ -757,7 +870,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   };
 
   const handlePointerCancel = () => {
-    // Native browser scroll took over -> cancel pending tap cleanly!
     pendingTapRef.current = null;
     manualScrollUntilRef.current = performance.now() + 2500;
     if (dragRef.current?.kind === 'marquee') {
@@ -768,7 +880,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   };
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    onScrollLeftChange(e.currentTarget.scrollLeft);
+    onScrollLeftChange(e.currentTarget.scrollLeft, !programmaticScrollRef.current);
   };
 
   return (
@@ -790,11 +902,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
           style={{ width: leftGutterWidth, height: gridHeight }}
           className="sticky left-0 z-20 shrink-0 border-r border-slate-700 bg-slate-900"
         >
-          {Array.from({ length: TOTAL_KEYS }).map((_, idx) => {
-            const midi = MAX_MIDI - idx;
+          {visibleMidis.map((midi) => {
             const pc = midi % 12;
             const isBlack = BLACK_KEY_PCS.has(pc);
             const inScale = scalePcs.has(pc);
+            const isRoot = pc === rootPc;
             const isC = pc === 0;
             const octave = Math.floor(midi / 12) - 1;
 
@@ -805,25 +917,37 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
                 onClick={() => audioEngine.previewNote(midi, 96, 0.3)}
                 style={{ height: ROW_HEIGHT }}
                 className={`flex w-full items-center justify-between border-b px-1 text-[10px] font-medium transition active:bg-sky-500 active:text-slate-950 ${
-                  isC ? 'border-slate-600' : 'border-slate-800/80'
-                } ${
-                  isBlack
-                    ? 'bg-slate-950 text-slate-400'
-                    : 'bg-slate-200/95 text-slate-800'
+                  isRoot
+                    ? 'border-sky-400/60 bg-sky-200 text-slate-950'
+                    : !inScale && scaleSnap
+                      ? 'border-slate-900 bg-slate-950/90 text-slate-600'
+                      : isBlack
+                        ? 'border-slate-800/80 bg-slate-900 text-slate-200'
+                        : isC
+                          ? 'border-slate-500 bg-slate-100 text-slate-900'
+                          : 'border-slate-800/60 bg-slate-200 text-slate-800'
                 }`}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    inScale ? 'bg-sky-500' : 'bg-transparent'
+                  className={`flex h-2 w-2 items-center justify-center rounded-full text-[7px] font-black ${
+                    isRoot
+                      ? 'bg-sky-600 text-white'
+                      : inScale
+                        ? 'bg-sky-500'
+                        : 'bg-transparent'
                   }`}
                 />
                 <span
                   className={`whitespace-nowrap leading-none tracking-tight ${
-                    isC
-                      ? 'font-extrabold text-sky-700'
-                      : isBlack
-                        ? 'font-semibold text-slate-300'
-                        : 'font-semibold text-slate-700'
+                    isRoot
+                      ? 'font-black text-sky-900'
+                      : isC
+                        ? 'font-extrabold text-sky-700'
+                        : !inScale && scaleSnap
+                          ? 'font-normal text-slate-600'
+                          : isBlack
+                            ? 'font-semibold text-slate-200'
+                            : 'font-semibold text-slate-800'
                   }`}
                 >
                   {NOTE_NAMES[pc]}
@@ -850,7 +974,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             className={`block ${tool === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'}`}
           />
 
-          {/* Marquee Selection Box */}
           {marqueeRect && (
             <div
               style={{
@@ -863,11 +986,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
             />
           )}
 
-          {/* Finger-Clearing Floating Pitch Badge */}
           {floatingBadge && (
             <div
               style={{
-                left: Math.max(8, Math.min(gridWidth - 140, floatingBadge.x)),
+                left: Math.max(8, Math.min(gridWidth - 150, floatingBadge.x)),
                 top: Math.max(8, floatingBadge.y - 46),
               }}
               className={`pointer-events-none absolute z-30 flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold shadow-xl backdrop-blur ${

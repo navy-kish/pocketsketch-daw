@@ -17,7 +17,7 @@ interface ChordTrackProps {
   pxPerQuarter: number;
   leftGutterWidth: number;
   scrollLeft: number;
-  onScrollLeftChange: (nextScrollLeft: number) => void;
+  onScrollLeftChange: (nextScrollLeft: number, isUserScroll?: boolean) => void;
   playheadTick: number;
   onSelectSlot: (startTick: number, existingChord?: ChordEvent) => void;
   onSeekPlayhead: (tick: number, commit?: boolean) => void;
@@ -50,12 +50,13 @@ interface ChordPreviewState {
   mode: 'move' | 'resize';
 }
 
-function formatBeatsBadge(durationTick: number, ticksPerBar: number): string {
-  const beats = Math.round(durationTick / PPQ);
-  const beatsPerBar = Math.round(ticksPerBar / PPQ);
-  if (beats >= beatsPerBar && beats % beatsPerBar === 0) {
-    return `${beats / beatsPerBar}小節`;
+function formatChordLenBadge(durationTick: number, ticksPerBar: number): string {
+  const halfBars = durationTick / (ticksPerBar / 2);
+  if (Math.abs(halfBars - Math.round(halfBars)) < 0.01) {
+    const bars = Math.round(halfBars) * 0.5;
+    return `${bars}小節`;
   }
+  const beats = Math.round((durationTick / PPQ) * 10) / 10;
   return `${beats}拍`;
 }
 
@@ -96,6 +97,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   const suppressClickUntilRef = useRef<number>(0);
 
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
+  const halfBarTicks = Math.round(ticksPerBar / 2);
   const totalTicks = section.bars * ticksPerBar;
   const totalWidth = (totalTicks / PPQ) * pxPerQuarter;
   const beatsPerBar = ticksPerBar / PPQ;
@@ -153,12 +155,16 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       if (!edit || edit.pointerId !== e.pointerId) return;
 
       const dx = e.clientX - edit.startClientX;
-      const deltaBeats = Math.round(dx / pxPerQuarter);
+      const halfBarPx = (halfBarTicks / PPQ) * pxPerQuarter;
+      const deltaHalfBars = Math.round(dx / halfBarPx);
 
       if (edit.kind === 'resize') {
         const nextDur = Math.max(
-          PPQ,
-          Math.min(totalTicks - edit.initialStartTick, edit.initialDurationTick + deltaBeats * PPQ)
+          halfBarTicks,
+          Math.min(
+            totalTicks - edit.initialStartTick,
+            edit.initialDurationTick + deltaHalfBars * halfBarTicks
+          )
         );
         if (nextDur !== edit.currentDurationTick) {
           edit.currentDurationTick = nextDur;
@@ -173,7 +179,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         const maxStart = Math.max(0, totalTicks - edit.initialDurationTick);
         const nextStart = Math.max(
           0,
-          Math.min(maxStart, edit.initialStartTick + deltaBeats * PPQ)
+          Math.min(maxStart, edit.initialStartTick + deltaHalfBars * halfBarTicks)
         );
         if (nextStart !== edit.currentStartTick) {
           edit.currentStartTick = nextStart;
@@ -192,9 +198,9 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         const rect = viewport.getBoundingClientRect();
         const relX = e.clientX - rect.left;
         if (relX > rect.width - 24) {
-          onScrollLeftChange(Math.min(Math.max(0, totalWidth - rect.width), scrollLeft + 12));
+          onScrollLeftChange(Math.min(Math.max(0, totalWidth - rect.width), scrollLeft + 12), false);
         } else if (relX < 24) {
-          onScrollLeftChange(Math.max(0, scrollLeft - 12));
+          onScrollLeftChange(Math.max(0, scrollLeft - 12), false);
         }
       }
     };
@@ -227,7 +233,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       window.removeEventListener('pointerup', finishChordEdit);
       window.removeEventListener('pointercancel', finishChordEdit);
     };
-  }, [pxPerQuarter, totalTicks, totalWidth, scrollLeft, onScrollLeftChange, updateChordTiming]);
+  }, [pxPerQuarter, halfBarTicks, totalTicks, totalWidth, scrollLeft, onScrollLeftChange, updateChordTiming]);
 
   const clientXToSnappedTick = (clientX: number): number => {
     const viewport = rulerViewportRef.current;
@@ -375,7 +381,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       sw.swiped = true;
     }
     if (sw.swiped) {
-      onScrollLeftChange(Math.max(0, sw.startScrollLeft + dx));
+      onScrollLeftChange(Math.max(0, sw.startScrollLeft + dx), true);
     }
   };
 
@@ -390,9 +396,10 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
     if (performance.now() < suppressClickUntilRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const rawTick = Math.max(0, Math.min(totalTicks - PPQ, (x / pxPerQuarter) * PPQ));
-    const snappedBeat = Math.floor(rawTick / PPQ) * PPQ;
-    onSelectSlot(snappedBeat, undefined);
+    const rawTick = Math.max(0, Math.min(totalTicks - halfBarTicks, (x / pxPerQuarter) * PPQ));
+    // Snap empty-lane taps to 0.5-bar grid so 0.5-bar chord entry is effortless!
+    const snappedHalfBar = Math.floor(rawTick / halfBarTicks) * halfBarTicks;
+    onSelectSlot(snappedHalfBar, undefined);
   };
 
   const playheadX = (playheadTick / PPQ) * pxPerQuarter;
@@ -518,11 +525,16 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                   style={{ left, width }}
                   className="pointer-events-none absolute inset-y-0 border-l border-slate-700/80"
                 >
+                  {/* 0.5-bar center dashed guide */}
+                  <span
+                    style={{ left: width / 2 }}
+                    className="absolute inset-y-0 border-l border-dashed border-sky-500/35"
+                  />
                   {Array.from({ length: Math.max(0, Math.floor(beatsPerBar) - 1) }).map((__, b) => (
                     <span
                       key={b}
                       style={{ left: (b + 1) * pxPerQuarter }}
-                      className="absolute inset-y-0 w-px bg-slate-800/60"
+                      className="absolute inset-y-0 w-px bg-slate-800/45"
                     />
                   ))}
                 </div>
@@ -579,7 +591,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                       {isEditing && (
                         <span className="shrink-0 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold text-slate-950">
                           {previewEdit.mode === 'resize'
-                            ? formatBeatsBadge(displayDuration, ticksPerBar)
+                            ? formatChordLenBadge(displayDuration, ticksPerBar)
                             : `${barNum}.${beatNum}`}
                         </span>
                       )}
