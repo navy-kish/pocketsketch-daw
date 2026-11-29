@@ -15,7 +15,7 @@ import {
 } from '../types/music';
 import { createDemoProject, db } from './db';
 
-export type EditorTool = 'pencil' | 'select' | 'eraser';
+export type EditorTool = 'pan' | 'pencil' | 'select' | 'eraser';
 export type PlayScope = 'section' | 'all';
 
 const MAX_HISTORY = 50;
@@ -118,6 +118,7 @@ interface ProjectStoreState {
   transposeSelectedNotes: (semitones: number) => void;
   duplicateSelectedNotesWithOffset: (tickOffset: number, semitoneOffset: number) => void;
   setSelectedNotesVelocity: (velocity: number) => void;
+  setSelectedNotesDuration: (durationTick: number) => void;
 
   // Editor UI actions
   setTool: (tool: EditorTool) => void;
@@ -626,6 +627,24 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         if (idSet.has(n.id)) n.velocity = v;
       }
     });
+  },
+
+  setSelectedNotesDuration: (durationTick) => {
+    const proj = get().getCurrentProject();
+    const sec = get().getActiveSection();
+    const ids = get().selectedNoteIds;
+    if (!proj || !sec || ids.length === 0) return;
+    const maxTick = sec.bars * getTicksPerBar(proj.timeSignature, proj.ppq);
+    const dur = Math.max(60, Math.round(durationTick));
+    const idSet = new Set(ids);
+    get().updateNotes((notes) => {
+      for (const n of notes) {
+        if (idSet.has(n.id)) {
+          n.durationTick = Math.max(60, Math.min(maxTick - n.startTick, dur));
+        }
+      }
+    });
+    set({ lastNoteDuration: dur });
   },
 
   setTool: (tool) => set({ tool }),

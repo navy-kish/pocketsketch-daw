@@ -31,6 +31,7 @@ interface ScoreViewProps {
   pxPerQuarter: number;
   leftGutterWidth: number;
   scrollLeft: number;
+  onScrollLeftChange: (nextScrollLeft: number) => void;
   playheadTick: number;
   sizeMode: ScoreSizeMode;
   onChangeSizeMode: (mode: ScoreSizeMode) => void;
@@ -43,16 +44,19 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
   pxPerQuarter,
   leftGutterWidth,
   scrollLeft,
+  onScrollLeftChange,
   playheadTick,
   sizeMode,
   onChangeSizeMode,
 }) => {
   const svgContainerRef = useRef<HTMLDivElement>(null);
+  const swipeRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
+
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
-  const measureWidth = Math.max(150, (ticksPerBar / PPQ) * pxPerQuarter);
+  const measureWidth = Math.max(148, (ticksPerBar / PPQ) * pxPerQuarter);
   const totalWidth = measureWidth * section.bars + 24;
 
-  const height = sizeMode === 'expanded' ? 172 : 124;
+  const height = sizeMode === 'expanded' ? 164 : 112;
 
   const measures = useMemo(
     () =>
@@ -67,7 +71,6 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
     [section.melodyNotes, section.bars, timeSignature, effectiveKey, section.chords]
   );
 
-  // Decide clef based on average melody pitch (default treble)
   const clef = useMemo(() => {
     if (section.melodyNotes.length === 0) return 'treble';
     const avg =
@@ -90,7 +93,7 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
       context.setFillStyle('#e2e8f0');
       context.setStrokeStyle('#94a3b8');
 
-      const staveY = sizeMode === 'expanded' ? 38 : 22;
+      const staveY = sizeMode === 'expanded' ? 36 : 16;
 
       measures.forEach((m, idx) => {
         const x = 6 + idx * measureWidth;
@@ -102,13 +105,12 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
           try {
             stave.addKeySignature(keyInfo.vexFlowKey);
           } catch {
-            // fallback if unusual key
+            // fallback
           }
           stave.addTimeSignature(`${timeSignature.numerator}/${timeSignature.denominator}`);
         }
         stave.setContext(context).draw();
 
-        // Draw chord symbols above measure
         for (const chItem of m.chords) {
           const chX =
             stave.getNoteStartX() +
@@ -156,7 +158,6 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
             staveNotes.push(note);
           });
 
-          // Create ties between tied tokens within measure
           for (let i = 0; i < tokens.length - 1; i++) {
             if (
               !tokens[i].isRest &&
@@ -184,7 +185,6 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
           voice.addTickables(staveNotes);
           vfVoices.push(voice);
 
-          // Generate beams for 8th/16th notes in single-voice or top voice
           try {
             const beams = Beam.generateBeams(staveNotes, {
               stem_direction: stemDir,
@@ -198,14 +198,14 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
             );
             allBeams.push(...beams);
           } catch {
-            // safe fallback without beams
+            // fallback
           }
         });
 
         try {
           Accidental.applyAccidentals(vfVoices, keyInfo.vexFlowKey);
         } catch {
-          // safe fallback
+          // fallback
         }
 
         const availWidth = Math.max(40, stave.getNoteEndX() - stave.getNoteStartX() - 10);
@@ -223,6 +223,25 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
     }
   }, [measures, clef, keyInfo, timeSignature, measureWidth, totalWidth, height, sizeMode, ticksPerBar]);
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    swipeRef.current = {
+      startX: e.touches[0].clientX,
+      startScrollLeft: scrollLeft,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const sw = swipeRef.current;
+    if (!sw || e.touches.length !== 1) return;
+    const dx = sw.startX - e.touches[0].clientX;
+    onScrollLeftChange(Math.max(0, sw.startScrollLeft + dx));
+  };
+
+  const handleTouchEnd = () => {
+    swipeRef.current = null;
+  };
+
   const playheadX = 6 + (playheadTick / PPQ) * (measureWidth / (ticksPerBar / PPQ));
 
   const cycleMode = () => {
@@ -233,7 +252,7 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
 
   if (sizeMode === 'collapsed') {
     return (
-      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 py-1.5">
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 py-1">
         <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
           <Music className="h-3.5 w-3.5 text-sky-400" />
           五線譜ビュー（折りたたみ中）
@@ -251,10 +270,10 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
 
   return (
     <div className="relative flex border-b border-slate-800 bg-[#0d1526]">
-      {/* Left Gutter matching PianoRoll key column */}
+      {/* Left Gutter */}
       <div
         style={{ width: leftGutterWidth }}
-        className="flex shrink-0 flex-col items-center justify-between border-r border-slate-800 bg-slate-900/95 py-2"
+        className="flex shrink-0 flex-col items-center justify-between border-r border-slate-800 bg-slate-900/95 py-1.5"
       >
         <div className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-slate-400">
           <Music className="h-3.5 w-3.5 text-sky-400" />
@@ -263,7 +282,7 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
         <button
           type="button"
           onClick={cycleMode}
-          className="flex flex-col items-center rounded-md bg-slate-800/90 px-1.5 py-1 text-[9px] font-medium text-slate-300 hover:text-white"
+          className="flex flex-col items-center rounded-md bg-slate-800/90 px-1 py-1 text-[9px] font-medium text-slate-300 hover:text-white"
           title="楽譜サイズ切替"
         >
           {sizeMode === 'expanded' ? (
@@ -280,8 +299,14 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
         </button>
       </div>
 
-      {/* Synchronized SVG Staff Viewport */}
-      <div className="relative flex-1 overflow-hidden" style={{ height }}>
+      {/* Synchronized SVG Staff Viewport (horizontal touch swipe supported) */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="relative flex-1 overflow-hidden touch-pan-y"
+        style={{ height }}
+      >
         <div
           style={{
             width: totalWidth,
@@ -290,7 +315,6 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
           className="relative h-full"
         >
           <div ref={svgContainerRef} className="h-full" />
-          {/* Playhead */}
           <div
             style={{ transform: `translateX(${playheadX}px)` }}
             className="pointer-events-none absolute inset-y-0 left-0 z-10 w-0.5 bg-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.8)]"

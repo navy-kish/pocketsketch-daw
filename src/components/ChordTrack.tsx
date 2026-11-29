@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Plus, Sparkles } from 'lucide-react';
 import {
   PPQ,
@@ -17,6 +17,7 @@ interface ChordTrackProps {
   pxPerQuarter: number;
   leftGutterWidth: number;
   scrollLeft: number;
+  onScrollLeftChange: (nextScrollLeft: number) => void;
   playheadTick: number;
   onSelectSlot: (startTick: number, existingChord?: ChordEvent) => void;
   onSeekPlayhead: (tick: number) => void;
@@ -28,6 +29,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   pxPerQuarter,
   leftGutterWidth,
   scrollLeft,
+  onScrollLeftChange,
   playheadTick,
   onSelectSlot,
   onSeekPlayhead,
@@ -35,12 +37,49 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   const voicingMode = useProjectStore(
     (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
   );
+  const swipeRef = useRef<{
+    startX: number;
+    startScrollLeft: number;
+    swiped: boolean;
+  } | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
   const totalTicks = section.bars * ticksPerBar;
   const totalWidth = (totalTicks / PPQ) * pxPerQuarter;
   const beatsPerBar = ticksPerBar / PPQ;
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    swipeRef.current = {
+      startX: e.touches[0].clientX,
+      startScrollLeft: scrollLeft,
+      swiped: false,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const sw = swipeRef.current;
+    if (!sw || e.touches.length !== 1) return;
+    const dx = sw.startX - e.touches[0].clientX;
+    if (Math.abs(dx) > 8) {
+      sw.swiped = true;
+    }
+    if (sw.swiped) {
+      const next = Math.max(0, sw.startScrollLeft + dx);
+      onScrollLeftChange(next);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    if (swipeRef.current?.swiped) {
+      suppressClickUntilRef.current = performance.now() + 260;
+    }
+    swipeRef.current = null;
+  };
+
   const handleRulerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (performance.now() < suppressClickUntilRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left + scrollLeft;
     const rawTick = Math.max(0, Math.min(totalTicks - 1, (x / pxPerQuarter) * PPQ));
@@ -49,6 +88,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   };
 
   const handleLaneClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (performance.now() < suppressClickUntilRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left + scrollLeft;
     const rawTick = Math.max(0, Math.min(totalTicks - PPQ, (x / pxPerQuarter) * PPQ));
@@ -65,16 +105,21 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         style={{ width: leftGutterWidth }}
         className="flex shrink-0 flex-col border-r border-slate-800 bg-slate-900"
       >
-        <div className="flex h-6 items-center justify-center border-b border-slate-800/80 text-[10px] font-medium text-slate-500">
+        <div className="flex h-5 items-center justify-center border-b border-slate-800/80 text-[10px] font-medium text-slate-500">
           小節
         </div>
-        <div className="flex h-11 items-center justify-center gap-1 px-1 text-[10px] font-semibold text-sky-300">
+        <div className="flex h-10 items-center justify-center px-1 text-[10px] font-semibold text-sky-300">
           <span>コード</span>
         </div>
       </div>
 
-      {/* Synchronized Timeline Area */}
-      <div className="relative flex-1 overflow-hidden">
+      {/* Synchronized Timeline Area (horizontal touch swipe supported) */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="relative flex-1 overflow-hidden touch-pan-y"
+      >
         <div
           style={{
             width: totalWidth,
@@ -85,7 +130,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
           {/* Bar Ruler */}
           <div
             onClick={handleRulerClick}
-            className="relative h-6 cursor-pointer border-b border-slate-800/80 bg-slate-950/70"
+            className="relative h-5 cursor-pointer border-b border-slate-800/80 bg-slate-950/70"
           >
             {Array.from({ length: section.bars }).map((_, barIdx) => {
               const left = ((barIdx * ticksPerBar) / PPQ) * pxPerQuarter;
@@ -97,7 +142,6 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                   className="absolute top-0 flex h-full items-center border-l border-slate-700/80 pl-1.5 text-[10px] font-semibold text-slate-400"
                 >
                   <span>{barIdx + 1}</span>
-                  {/* Beat tick marks */}
                   {Array.from({ length: Math.max(0, Math.floor(beatsPerBar) - 1) }).map((__, b) => (
                     <span
                       key={b}
@@ -113,9 +157,8 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
           {/* Chord Blocks Lane */}
           <div
             onClick={handleLaneClick}
-            className="relative h-11 cursor-pointer bg-slate-900/60"
+            className="relative h-10 cursor-pointer bg-slate-900/60"
           >
-            {/* Bar & beat grid dividers */}
             {Array.from({ length: section.bars }).map((_, barIdx) => {
               const left = ((barIdx * ticksPerBar) / PPQ) * pxPerQuarter;
               const width = (ticksPerBar / PPQ) * pxPerQuarter;
@@ -145,6 +188,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (performance.now() < suppressClickUntilRef.current) return;
                     audioEngine.previewChord(ch, voicingMode, 0.55);
                     onSelectSlot(ch.startTick, ch);
                   }}
@@ -173,7 +217,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
             })}
           </div>
 
-          {/* Playhead vertical line */}
+          {/* Playhead */}
           <div
             style={{ transform: `translateX(${playheadX}px)` }}
             className="pointer-events-none absolute inset-y-0 left-0 z-10 w-0.5 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
