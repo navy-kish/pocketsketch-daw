@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   ChevronLeft,
@@ -132,22 +132,16 @@ export const EditorView: React.FC = () => {
 
   if (!project || !activeSection) return null;
 
-  const togglePlay = async () => {
-    if (useProjectStore.getState().isPlaying) {
-      audioEngine.stop();
-      setPlaybackState(false);
-      return;
-    }
-
+  const startPlaybackFrom = async (startTick: number) => {
     const st = useProjectStore.getState();
-    setPlaybackState(true);
+    setPlaybackState(true, startTick);
     await audioEngine.startPlayback({
       getProject: () => useProjectStore.getState().getCurrentProject(),
       activeSectionId: st.activeSectionId,
       scope: st.playScope,
       loop: st.loopEnabled,
       metronome: st.metronomeEnabled,
-      startTickInSection: st.playheadTick,
+      startTickInSection: startTick,
       onPlayhead: (secId, tick) => {
         const cur = useProjectStore.getState();
         if (cur.activeSectionId !== secId) {
@@ -159,6 +153,37 @@ export const EditorView: React.FC = () => {
         setPlaybackState(false, 0);
       },
     });
+  };
+
+  const togglePlay = async () => {
+    if (useProjectStore.getState().isPlaying) {
+      audioEngine.stop();
+      setPlaybackState(false);
+      return;
+    }
+    await startPlaybackFrom(useProjectStore.getState().playheadTick);
+  };
+
+  const wasPlayingBeforeScrubRef = useRef(false);
+
+  const handleSeekPlayhead = (tick: number, commit = false) => {
+    const currentlyPlaying = useProjectStore.getState().isPlaying;
+    if (!commit) {
+      if (currentlyPlaying) {
+        wasPlayingBeforeScrubRef.current = true;
+        audioEngine.stop();
+        setPlaybackState(false, tick);
+      } else {
+        setPlayheadTick(tick);
+      }
+      return;
+    }
+
+    setPlayheadTick(tick);
+    if (wasPlayingBeforeScrubRef.current) {
+      wasPlayingBeforeScrubRef.current = false;
+      startPlaybackFrom(tick);
+    }
   };
 
   const handleStopAndRewind = () => {
@@ -250,7 +275,7 @@ export const EditorView: React.FC = () => {
         onSelectSlot={(startTick, existingChord) =>
           setChordPickerTarget({ startTick, existingChord })
         }
-        onSeekPlayhead={(tick) => setPlayheadTick(tick)}
+        onSeekPlayhead={handleSeekPlayhead}
       />
 
       {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View (swipeable horizontally) */}
