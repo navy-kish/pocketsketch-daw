@@ -80,7 +80,7 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
     (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
   );
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
-  const halfBarTicks = Math.round(ticksPerBar / 2);
+  const eighthBarTicks = Math.max(60, Math.round(ticksPerBar / 8));
   const maxSectionTicks = sectionBars * ticksPerBar;
 
   const [tab, setTab] = useState<'diatonic' | 'borrow' | 'custom' | 'presets'>(
@@ -92,8 +92,11 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
     existingChord?.startTick ?? startTick
   );
   const defaultNewDur = Math.max(
-    halfBarTicks,
-    Math.min(maxSectionTicks - (existingChord?.startTick ?? startTick), Math.round(lastChordDurationBars * ticksPerBar))
+    eighthBarTicks,
+    Math.min(
+      maxSectionTicks - (existingChord?.startTick ?? startTick),
+      Math.round(lastChordDurationBars * ticksPerBar)
+    )
   );
   const [durationTick, setDurationTick] = useState<number>(
     existingChord?.durationTick ?? defaultNewDur
@@ -124,34 +127,42 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
   );
 
   const barNum = Math.floor(currentStartTick / ticksPerBar) + 1;
-  const beatNum = Math.floor(((currentStartTick % ticksPerBar) / PPQ) * 10) / 10 + 1;
-  const durationBarsLabel = `${Math.round((durationTick / ticksPerBar) * 100) / 100}小節`;
+  const subEighth = Math.round((currentStartTick % ticksPerBar) / eighthBarTicks);
+  const durationEighths = Math.max(1, Math.round(durationTick / eighthBarTicks));
+  const durationBarsLabel =
+    durationEighths % 8 === 0
+      ? `${durationEighths / 8}小節`
+      : durationEighths < 8
+        ? `${durationEighths}/8小節`
+        : `${Math.floor(durationEighths / 8)}+${durationEighths % 8}/8小節`;
 
   const durationChoices = [
-    { label: '0.5小節', ticks: halfBarTicks },
+    { label: '1/8', ticks: eighthBarTicks },
+    { label: '1/4', ticks: eighthBarTicks * 2 },
+    { label: '1/2', ticks: eighthBarTicks * 4 },
     { label: '1小節', ticks: ticksPerBar },
-    { label: '1.5小節', ticks: halfBarTicks * 3 },
     { label: '2小節', ticks: ticksPerBar * 2 },
   ].filter((d) => d.ticks <= maxSectionTicks);
 
   // Live-update position/duration immediately when editing an existing chord
   const applyStartTick = (nextStart: number) => {
-    const minStep = Math.min(PPQ, halfBarTicks);
-    const clampedStart = Math.max(0, Math.min(maxSectionTicks - minStep, nextStart));
+    const clampedStart = Math.max(0, Math.min(maxSectionTicks - eighthBarTicks, nextStart));
     const clampedDur = Math.min(durationTick, maxSectionTicks - clampedStart);
     setCurrentStartTick(clampedStart);
-    setDurationTick(Math.max(minStep, clampedDur));
+    setDurationTick(Math.max(eighthBarTicks, clampedDur));
     if (existingChord) {
       updateChordTiming(existingChord.id, {
         startTick: clampedStart,
-        durationTick: Math.max(minStep, clampedDur),
+        durationTick: Math.max(eighthBarTicks, clampedDur),
       });
     }
   };
 
   const applyDurationTick = (nextDur: number) => {
-    const minStep = Math.min(PPQ, halfBarTicks);
-    const clampedDur = Math.max(minStep, Math.min(maxSectionTicks - currentStartTick, nextDur));
+    const clampedDur = Math.max(
+      eighthBarTicks,
+      Math.min(maxSectionTicks - currentStartTick, nextDur)
+    );
     setDurationTick(clampedDur);
     setLastChordDurationBars(clampedDur / ticksPerBar);
     if (existingChord) {
@@ -274,8 +285,8 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
           <div>
             <h3 className="text-sm font-bold text-white">
               {existingChord
-                ? `コード編集: ${formatChordSymbol(existingChord)}（${barNum}小節 ${beatNum}拍）`
-                : `コード配置（${barNum}小節 ${beatNum}拍目）`}
+                ? `コード編集: ${formatChordSymbol(existingChord)}（${barNum}小節 ${subEighth}/8）`
+                : `コード配置（${barNum}小節 ${subEighth}/8）`}
             </h3>
             <p className="text-[11px] text-slate-400">
               スケール: {effectiveKey.root.replace('b', '♭').replace('#', '♯')}{' '}
@@ -314,21 +325,21 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
               <button
                 type="button"
                 disabled={currentStartTick <= 0}
-                onClick={() => applyStartTick(currentStartTick - halfBarTicks)}
+                onClick={() => applyStartTick(currentStartTick - eighthBarTicks)}
                 className="flex h-7 items-center gap-0.5 rounded-md bg-slate-800 px-2 text-[11px] font-semibold text-slate-200 active:scale-95 disabled:opacity-30"
               >
-                <ChevronLeft className="h-3.5 w-3.5" /> 0.5小節
+                <ChevronLeft className="h-3.5 w-3.5" /> 1/8
               </button>
-              <span className="min-w-[52px] text-center font-mono text-xs font-bold text-amber-300">
-                {barNum}.{beatNum}
+              <span className="min-w-[56px] text-center font-mono text-xs font-bold text-amber-300">
+                {barNum}.{subEighth}/8
               </span>
               <button
                 type="button"
-                disabled={currentStartTick >= maxSectionTicks - halfBarTicks}
-                onClick={() => applyStartTick(currentStartTick + halfBarTicks)}
+                disabled={currentStartTick >= maxSectionTicks - eighthBarTicks}
+                onClick={() => applyStartTick(currentStartTick + eighthBarTicks)}
                 className="flex h-7 items-center gap-0.5 rounded-md bg-slate-800 px-2 text-[11px] font-semibold text-slate-200 active:scale-95 disabled:opacity-30"
               >
-                0.5小節 <ChevronRight className="h-3.5 w-3.5" />
+                1/8 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -360,15 +371,15 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
             </div>
           </div>
 
-          {/* Duration Row (0.5-bar primary + fine ±step) */}
+          {/* Duration Row (1/8-bar steps + quick presets) */}
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-0.5 text-[11px] text-slate-400">長さ:</span>
             <button
               type="button"
-              disabled={durationTick <= Math.min(PPQ, halfBarTicks)}
-              onClick={() => applyDurationTick(durationTick - halfBarTicks)}
+              disabled={durationTick <= eighthBarTicks}
+              onClick={() => applyDurationTick(durationTick - eighthBarTicks)}
               className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
-              title="0.5小節短くする"
+              title="1/8小節短くする"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
@@ -389,9 +400,9 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
             <button
               type="button"
               disabled={currentStartTick + durationTick >= maxSectionTicks}
-              onClick={() => applyDurationTick(durationTick + halfBarTicks)}
+              onClick={() => applyDurationTick(durationTick + eighthBarTicks)}
               className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
-              title="0.5小節長くする"
+              title="1/8小節長くする"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>

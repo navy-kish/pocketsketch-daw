@@ -16,6 +16,7 @@ import {
   Play,
   Redo2,
   Repeat,
+  SkipBack,
   Sliders,
   Square,
   Trash2,
@@ -106,10 +107,18 @@ export const EditorView: React.FC = () => {
   const wasPlayingBeforeScrubRef = useRef(false);
 
   useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden && audioEngine.isPlaying()) {
+        audioEngine.stop();
+        setPlaybackState(false);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       audioEngine.stop();
     };
-  }, []);
+  }, [setPlaybackState]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -146,34 +155,53 @@ export const EditorView: React.FC = () => {
 
   const startPlaybackFrom = async (startTick: number) => {
     const st = useProjectStore.getState();
-    setPlaybackState(true, startTick);
-    await audioEngine.startPlayback({
-      getProject: () => useProjectStore.getState().getCurrentProject(),
-      activeSectionId: st.activeSectionId,
-      scope: st.playScope,
-      loop: st.loopEnabled,
-      metronome: st.metronomeEnabled,
-      startTickInSection: startTick,
-      onPlayhead: (secId, tick) => {
-        const cur = useProjectStore.getState();
-        if (cur.activeSectionId !== secId) {
-          setActiveSection(secId);
-        }
-        setPlayheadTick(tick);
-      },
-      onStopped: () => {
-        setPlaybackState(false, 0);
-      },
-    });
+    const safeStart = startTick >= totalSectionTicks - 10 ? 0 : Math.max(0, startTick);
+    setPlaybackState(true, safeStart);
+    try {
+      await audioEngine.startPlayback({
+        getProject: () => useProjectStore.getState().getCurrentProject(),
+        activeSectionId: st.activeSectionId,
+        scope: st.playScope,
+        loop: st.loopEnabled,
+        metronome: st.metronomeEnabled,
+        startTickInSection: safeStart,
+        onPlayhead: (secId, tick) => {
+          const cur = useProjectStore.getState();
+          if (cur.activeSectionId !== secId) {
+            setActiveSection(secId);
+          }
+          setPlayheadTick(tick);
+        },
+        onStopped: () => {
+          setPlaybackState(false, 0);
+        },
+      });
+    } catch (err) {
+      console.error('Playback start failed:', err);
+      audioEngine.stop();
+      setPlaybackState(false);
+    }
   };
 
   const togglePlay = async () => {
-    if (useProjectStore.getState().isPlaying) {
+    const st = useProjectStore.getState();
+    if (st.isPlaying || audioEngine.isPlaying()) {
       audioEngine.stop();
       setPlaybackState(false);
       return;
     }
-    await startPlaybackFrom(useProjectStore.getState().playheadTick);
+    await startPlaybackFrom(st.playheadTick);
+  };
+
+  const handleRewindToStart = () => {
+    const wasPlaying = useProjectStore.getState().isPlaying || audioEngine.isPlaying();
+    audioEngine.stop();
+    setScrollLeft(0);
+    if (wasPlaying) {
+      startPlaybackFrom(0);
+    } else {
+      setPlaybackState(false, 0);
+    }
   };
 
   const handleSeekPlayhead = (tick: number, commit = false) => {
@@ -296,6 +324,15 @@ export const EditorView: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            disabled={future.length === 0}
+            onClick={redo}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
+            title="やり直す (Redo)"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => setShowSettingsModal(true)}
@@ -641,7 +678,7 @@ export const EditorView: React.FC = () => {
             </button>
           </div>
 
-          {/* Right (Right-Hand Thumb Zone): Undo / Redo / -1Bar / +1Bar / BIG Play */}
+          {/* Right (Right-Hand Thumb Zone): Undo / Rewind / -1Bar / +1Bar / BIG Play */}
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -655,18 +692,17 @@ export const EditorView: React.FC = () => {
 
             <button
               type="button"
-              disabled={future.length === 0}
-              onClick={redo}
-              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-200 active:scale-95 disabled:opacity-30"
-              title="やり直す (Redo)"
+              onClick={handleRewindToStart}
+              className="flex h-10 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95"
+              title="先頭に戻る（頭出し）"
             >
-              <Redo2 className="h-3.5 w-3.5" />
+              <SkipBack className="h-4 w-4" />
             </button>
 
             <button
               type="button"
               onClick={() => handleStepBar(-1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-2 text-[11px] font-bold text-slate-100 active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1.5 text-[11px] font-bold text-slate-100 active:scale-95"
               title="1小節戻る"
             >
               <ChevronLeft className="h-4 w-4 -mr-0.5" />
@@ -676,7 +712,7 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => handleStepBar(1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-2 text-[11px] font-bold text-slate-100 active:scale-95"
+              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1.5 text-[11px] font-bold text-slate-100 active:scale-95"
               title="1小節進む"
             >
               <span>1</span>
@@ -686,7 +722,7 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={togglePlay}
-              className={`flex h-10 min-w-[60px] items-center justify-center gap-1 rounded-xl px-3 text-xs font-bold shadow-lg transition active:scale-95 ${
+              className={`flex h-10 min-w-[58px] items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-bold shadow-lg transition active:scale-95 ${
                 isPlaying
                   ? 'bg-amber-400 text-slate-950 shadow-amber-500/25'
                   : 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'

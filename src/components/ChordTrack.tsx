@@ -50,14 +50,27 @@ interface ChordPreviewState {
   mode: 'move' | 'resize';
 }
 
+function formatEighthBarFraction(eighths: number): string {
+  const whole = Math.floor(eighths / 8);
+  const rem = eighths % 8;
+  const fracMap: Record<number, string> = {
+    1: '1/8',
+    2: '1/4',
+    3: '3/8',
+    4: '1/2',
+    5: '5/8',
+    6: '3/4',
+    7: '7/8',
+  };
+  if (rem === 0) return `${whole}小節`;
+  if (whole === 0) return `${fracMap[rem]}小節`;
+  return `${whole}+${fracMap[rem]}`;
+}
+
 function formatChordLenBadge(durationTick: number, ticksPerBar: number): string {
-  const halfBars = durationTick / (ticksPerBar / 2);
-  if (Math.abs(halfBars - Math.round(halfBars)) < 0.01) {
-    const bars = Math.round(halfBars) * 0.5;
-    return `${bars}小節`;
-  }
-  const beats = Math.round((durationTick / PPQ) * 10) / 10;
-  return `${beats}拍`;
+  const eighthTicks = Math.max(60, Math.round(ticksPerBar / 8));
+  const eighths = Math.max(1, Math.round(durationTick / eighthTicks));
+  return formatEighthBarFraction(eighths);
 }
 
 export const ChordTrack: React.FC<ChordTrackProps> = ({
@@ -97,7 +110,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   const suppressClickUntilRef = useRef<number>(0);
 
   const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
-  const halfBarTicks = Math.round(ticksPerBar / 2);
+  const eighthBarTicks = Math.max(60, Math.round(ticksPerBar / 8));
   const totalTicks = section.bars * ticksPerBar;
   const totalWidth = (totalTicks / PPQ) * pxPerQuarter;
   const beatsPerBar = ticksPerBar / PPQ;
@@ -155,15 +168,15 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       if (!edit || edit.pointerId !== e.pointerId) return;
 
       const dx = e.clientX - edit.startClientX;
-      const halfBarPx = (halfBarTicks / PPQ) * pxPerQuarter;
-      const deltaHalfBars = Math.round(dx / halfBarPx);
+      const eighthBarPx = (eighthBarTicks / PPQ) * pxPerQuarter;
+      const deltaEighths = Math.round(dx / eighthBarPx);
 
       if (edit.kind === 'resize') {
         const nextDur = Math.max(
-          halfBarTicks,
+          eighthBarTicks,
           Math.min(
             totalTicks - edit.initialStartTick,
-            edit.initialDurationTick + deltaHalfBars * halfBarTicks
+            edit.initialDurationTick + deltaEighths * eighthBarTicks
           )
         );
         if (nextDur !== edit.currentDurationTick) {
@@ -179,7 +192,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         const maxStart = Math.max(0, totalTicks - edit.initialDurationTick);
         const nextStart = Math.max(
           0,
-          Math.min(maxStart, edit.initialStartTick + deltaHalfBars * halfBarTicks)
+          Math.min(maxStart, edit.initialStartTick + deltaEighths * eighthBarTicks)
         );
         if (nextStart !== edit.currentStartTick) {
           edit.currentStartTick = nextStart;
@@ -233,7 +246,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       window.removeEventListener('pointerup', finishChordEdit);
       window.removeEventListener('pointercancel', finishChordEdit);
     };
-  }, [pxPerQuarter, halfBarTicks, totalTicks, totalWidth, scrollLeft, onScrollLeftChange, updateChordTiming]);
+  }, [pxPerQuarter, eighthBarTicks, totalTicks, totalWidth, scrollLeft, onScrollLeftChange, updateChordTiming]);
 
   const clientXToSnappedTick = (clientX: number): number => {
     const viewport = rulerViewportRef.current;
@@ -396,10 +409,10 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
     if (performance.now() < suppressClickUntilRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const rawTick = Math.max(0, Math.min(totalTicks - halfBarTicks, (x / pxPerQuarter) * PPQ));
-    // Snap empty-lane taps to 0.5-bar grid so 0.5-bar chord entry is effortless!
-    const snappedHalfBar = Math.floor(rawTick / halfBarTicks) * halfBarTicks;
-    onSelectSlot(snappedHalfBar, undefined);
+    const rawTick = Math.max(0, Math.min(totalTicks - eighthBarTicks, (x / pxPerQuarter) * PPQ));
+    // Snap empty-lane taps to 1/8-bar grid (supports syncopated chords)
+    const snappedEighth = Math.floor(rawTick / eighthBarTicks) * eighthBarTicks;
+    onSelectSlot(snappedEighth, undefined);
   };
 
   const playheadX = (playheadTick / PPQ) * pxPerQuarter;
@@ -525,16 +538,18 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                   style={{ left, width }}
                   className="pointer-events-none absolute inset-y-0 border-l border-slate-700/80"
                 >
-                  {/* 0.5-bar center dashed guide */}
-                  <span
-                    style={{ left: width / 2 }}
-                    className="absolute inset-y-0 border-l border-dashed border-sky-500/35"
-                  />
-                  {Array.from({ length: Math.max(0, Math.floor(beatsPerBar) - 1) }).map((__, b) => (
+                  {/* 1/8-bar subdivisions */}
+                  {[1, 2, 3, 4, 5, 6, 7].map((sub) => (
                     <span
-                      key={b}
-                      style={{ left: (b + 1) * pxPerQuarter }}
-                      className="absolute inset-y-0 w-px bg-slate-800/45"
+                      key={sub}
+                      style={{ left: (width * sub) / 8 }}
+                      className={
+                        sub === 4
+                          ? 'absolute inset-y-0 border-l border-dashed border-sky-500/35'
+                          : sub % 2 === 0
+                            ? 'absolute inset-y-0 w-px bg-slate-800/70'
+                            : 'absolute bottom-0 h-2.5 w-px bg-slate-700/60'
+                      }
                     />
                   ))}
                 </div>
@@ -554,10 +569,10 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
               const displayDuration = isEditing ? previewEdit.durationTick : ch.durationTick;
 
               const left = (displayStart / PPQ) * pxPerQuarter;
-              const width = Math.max(34, (displayDuration / PPQ) * pxPerQuarter - 3);
+              const width = Math.max(24, (displayDuration / PPQ) * pxPerQuarter - 2);
               const symbol = formatChordSymbol(ch);
               const barNum = Math.floor(displayStart / ticksPerBar) + 1;
-              const beatNum = Math.floor((displayStart % ticksPerBar) / PPQ) + 1;
+              const subEighth = Math.round((displayStart % ticksPerBar) / eighthBarTicks);
 
               return (
                 <div
@@ -592,7 +607,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                         <span className="shrink-0 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold text-slate-950">
                           {previewEdit.mode === 'resize'
                             ? formatChordLenBadge(displayDuration, ticksPerBar)
-                            : `${barNum}.${beatNum}`}
+                            : `${barNum}.${subEighth}/8`}
                         </span>
                       )}
                     </div>

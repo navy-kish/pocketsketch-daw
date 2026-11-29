@@ -105,6 +105,25 @@ describe('Music Theory Engine', () => {
     const arpNotes = expandChordsToNotes(events, 'arp_up', 'closed', true, PPQ);
     // 1 bass + 8 eighth notes
     expect(arpNotes.length).toBe(9);
+
+    // 1/8-bar syncopated chord (240 ticks in 4/4) expands cleanly without zero/negative durations
+    const syncopated: ChordEvent[] = [
+      {
+        id: 'sync1',
+        startTick: PPQ * 3.5,
+        durationTick: PPQ * 0.5, // 1/8 bar
+        root: 'G',
+        quality: '7',
+        bass: null,
+        tensions: [],
+        isBorrowed: false,
+        borrowCategory: null,
+        borrowLabel: null,
+      },
+    ];
+    const syncNotes = expandChordsToNotes(syncopated, 'block', 'auto_voice_leading', true, PPQ);
+    expect(syncNotes.length).toBeGreaterThanOrEqual(4);
+    expect(syncNotes.every((n) => n.durationTick >= 60 && n.startTick === PPQ * 3.5)).toBe(true);
   });
 
   it('resolves enharmonic spellings using borrowed chords and handles polyphony notation', () => {

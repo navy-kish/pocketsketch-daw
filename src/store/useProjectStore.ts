@@ -159,7 +159,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   scrollMovesPlayhead: false, // Toggleable scroll -> playhead sync mode
   selectedNoteIds: [],
   lastNoteDuration: 480,
-  lastChordDurationBars: 0.5, // 0.5-bar quick input default
+  lastChordDurationBars: 1, // Remembers last chosen chord length (supports 1/8-bar steps)
   playScope: 'section',
   loopEnabled: true,
   metronomeEnabled: false,
@@ -480,7 +480,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       const targetSec = draft.sections.find((s) => s.id === sec.id);
       if (!targetSec) return;
       const ticksPerBar = getTicksPerBar(draft.timeSignature, draft.ppq);
-      const minStep = Math.min(PPQ, Math.round(ticksPerBar / 2));
+      const minStep = Math.max(60, Math.round(ticksPerBar / 8));
       const maxTick = targetSec.bars * ticksPerBar;
       const id = chordInput.id ?? makeId('ch');
       const startTick = Math.max(0, Math.min(maxTick - minStep, chordInput.startTick));
@@ -534,7 +534,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       if (!target) return;
 
       const ticksPerBar = getTicksPerBar(draft.timeSignature, draft.ppq);
-      const minStep = Math.min(PPQ, Math.round(ticksPerBar / 2));
+      const minStep = Math.max(60, Math.round(ticksPerBar / 8));
       const maxTick = targetSec.bars * ticksPerBar;
       const nextStart = Math.max(
         0,
