@@ -65,7 +65,10 @@ export const VirtualKeyboard: React.FC<VirtualKeyboardProps> = ({ effectiveKey }
                   className="relative flex flex-1 flex-col items-center justify-end border-r border-slate-300 bg-slate-100 pb-1.5 text-[10px] font-semibold text-slate-600 last:border-r-0 active:bg-sky-300"
                 >
                   {inScale && <span className="mb-1 h-1.5 w-1.5 rounded-full bg-sky-500" />}
-                  <span>{semi === 0 ? `C${oct}` : WHITE_LABELS[i]}</span>
+                  <span className="text-[9px] tracking-tighter">
+                    {WHITE_LABELS[i]}
+                    {oct}
+                  </span>
                 </button>
               );
             })

@@ -32,7 +32,7 @@ import { MidiExportModal } from './MidiExportModal';
 import { SettingsModal } from './SettingsModal';
 import { VirtualKeyboard } from './VirtualKeyboard';
 
-const LEFT_GUTTER_WIDTH = 48;
+const LEFT_GUTTER_WIDTH = 52;
 
 const GRID_OPTIONS: { label: string; value: GridTicks }[] = [
   { label: '1/4', value: 480 },

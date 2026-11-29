@@ -817,8 +817,17 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
                     inScale ? 'bg-sky-500' : 'bg-transparent'
                   }`}
                 />
-                <span className={isC ? 'font-bold text-sky-700' : ''}>
-                  {isC ? `C${octave}` : NOTE_NAMES[pc]}
+                <span
+                  className={`whitespace-nowrap leading-none tracking-tight ${
+                    isC
+                      ? 'font-extrabold text-sky-700'
+                      : isBlack
+                        ? 'font-semibold text-slate-300'
+                        : 'font-semibold text-slate-700'
+                  }`}
+                >
+                  {NOTE_NAMES[pc]}
+                  {octave}
                 </span>
               </button>
             );
