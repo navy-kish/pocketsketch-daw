@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'vitest';
+import {
+  getDiatonicChords,
+  getKeySignatureInfo,
+  getScalePitchClasses,
+  SCALE_DEFINITIONS,
+  snapMidiToScale,
+} from '../src/theory/scales';
+import { getBorrowedChordGroups } from '../src/theory/borrowed';
+import { buildChordVoicing, expandChordsToNotes } from '../src/theory/voicing';
+import { buildMeasureNotations, midiToSpelling } from '../src/theory/notation';
+import { PPQ, type ChordEvent, type MelodyNote } from '../src/types/music';
+
+describe('Music Theory Engine', () => {
+  it('generates valid diatonic chords for all 11 scales', () => {
+    for (const def of SCALE_DEFINITIONS) {
+      const chords = getDiatonicChords({ root: 'C', scale: def.id }, true);
+      expect(chords).toHaveLength(7);
+      expect(chords.every((c) => !c.isBorrowed)).toBe(true);
+    }
+  });
+
+  it('produces correct C major diatonic chords (triads and sevenths)', () => {
+    const triads = getDiatonicChords({ root: 'C', scale: 'major' }, false);
+    expect(triads.map((c) => `${c.root}${c.quality}`)).toEqual([
+      'C',
+      'Dm',
+      'Em',
+      'F',
+      'G',
+      'Am',
+      'Bdim',
+    ]);
+
+    const sevenths = getDiatonicChords({ root: 'C', scale: 'major' }, true);
+    expect(sevenths.map((c) => `${c.root}${c.quality}`)).toEqual([
+      'Cmaj7',
+      'Dm7',
+      'Em7',
+      'Fmaj7',
+      'G7',
+      'Am7',
+      'Bm7b5',
+    ]);
+  });
+
+  it('generates expected borrowed chords in C Major (Fm7, Abmaj7, Bb7, E7, Db7)', () => {
+    const groups = getBorrowedChordGroups({ root: 'C', scale: 'major' }, true);
+    const all = groups.flatMap((g) => g.chords);
+    const names = all.map((c) => `${c.root}${c.quality}`);
+
+    expect(names).toContain('Fm7'); // parallel minor iv7
+    expect(names).toContain('Abmaj7'); // bVI
+    expect(names).toContain('Bb7'); // bVII
+    expect(names).toContain('E7'); // V7/vi
+    expect(names).toContain('Db7'); // tritone sub
+    expect(all.every((c) => c.isBorrowed)).toBe(true);
+  });
+
+  it('snaps out-of-scale notes to nearest scale pitch', () => {
+    const pcs = getScalePitchClasses({ root: 'C', scale: 'major' });
+    expect(pcs).toEqual([0, 2, 4, 5, 7, 9, 11]);
+    // C#4 (61) snaps to D4 (62) or C4 (60)
+    const snapped = snapMidiToScale(61, { root: 'C', scale: 'major' });
+    expect([60, 62]).toContain(snapped);
+  });
+
+  it('computes accurate key signature info for VexFlow and MIDI', () => {
+    expect(getKeySignatureInfo({ root: 'G', scale: 'major' })).toEqual({
+      vexFlowKey: 'G',
+      midiSf: 1,
+      midiMi: 0,
+    });
+    expect(getKeySignatureInfo({ root: 'C', scale: 'minor' })).toEqual({
+      vexFlowKey: 'Cm',
+      midiSf: -3,
+      midiMi: 1,
+    });
+  });
+
+  it('builds voice-led chord voicings and expands accompaniment patterns', () => {
+    const c1 = buildChordVoicing({ root: 'C', quality: 'maj7' }, 'auto_voice_leading', 64, true);
+    const c2 = buildChordVoicing(
+      { root: 'F', quality: 'm7' },
+      'auto_voice_leading',
+      c1.centerMidi,
+      true
+    );
+    expect(Math.abs(c1.centerMidi - c2.centerMidi)).toBeLessThanOrEqual(6);
+
+    const events: ChordEvent[] = [
+      {
+        id: '1',
+        startTick: 0,
+        durationTick: PPQ * 4,
+        root: 'C',
+        quality: 'maj7',
+        bass: null,
+        tensions: [],
+        isBorrowed: false,
+        borrowCategory: null,
+        borrowLabel: null,
+      },
+    ];
+    const arpNotes = expandChordsToNotes(events, 'arp_up', 'closed', true, PPQ);
+    // 1 bass + 8 eighth notes
+    expect(arpNotes.length).toBe(9);
+  });
+
+  it('resolves enharmonic spellings using borrowed chords and handles polyphony notation', () => {
+    const fm7: ChordEvent = {
+      id: 'ch1',
+      startTick: 0,
+      durationTick: PPQ * 4,
+      root: 'F',
+      quality: 'm7',
+      bass: null,
+      tensions: [],
+      isBorrowed: true,
+      borrowCategory: 'modal_interchange',
+      borrowLabel: '同主短調',
+    };
+
+    // MIDI 68 = G#4/Ab4; over Fm7 in C major it should be spelled Ab4
+    const sp = midiToSpelling(68, { root: 'C', scale: 'major' }, fm7);
+    expect(sp.vexKey).toBe('ab/4');
+
+    // Polyphonic notes: simultaneous chord + overlapping voice
+    const notes: MelodyNote[] = [
+      { id: 'n1', midi: 72, startTick: 0, durationTick: PPQ * 2, velocity: 100 },
+      { id: 'n2', midi: 76, startTick: 0, durationTick: PPQ * 2, velocity: 90 },
+      { id: 'n3', midi: 68, startTick: PPQ, durationTick: PPQ * 2, velocity: 85 },
+    ];
+    const measures = buildMeasureNotations(
+      notes,
+      1,
+      { numerator: 4, denominator: 4 },
+      { root: 'C', scale: 'major' },
+      [fm7],
+      PPQ
+    );
+
+    expect(measures).toHaveLength(1);
+    expect(measures[0].voices.length).toBe(2);
+    // First token in voice 1 is a 2-note chord (C5 + E5)
+    expect(measures[0].voices[0][0].midis).toEqual([72, 76]);
+    // Every voice fills exactly 1 full bar (4 * 480 = 1920 ticks)
+    for (const voice of measures[0].voices) {
+      const total = voice.reduce((s, tok) => s + tok.durationTicks, 0);
+      expect(total).toBe(PPQ * 4);
+    }
+  });
+});

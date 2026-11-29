@@ -1,0 +1,520 @@
+import React, { useMemo, useState } from 'react';
+import { Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import {
+  PPQ,
+  ROOT_NOTES,
+  formatChordSymbol,
+  getTicksPerBar,
+  type ChordCandidate,
+  type ChordEvent,
+  type ChordQuality,
+  type KeySignatureSpec,
+  type TimeSignatureSpec,
+} from '../types/music';
+import { getDiatonicChords, SCALE_MAP } from '../theory/scales';
+import { getBorrowedChordGroups } from '../theory/borrowed';
+import { CHORD_PRESETS, instantiatePresetChords } from '../theory/presets';
+import { audioEngine } from '../audio/audioEngine';
+import { useProjectStore } from '../store/useProjectStore';
+
+interface ChordPickerSheetProps {
+  startTick: number;
+  existingChord?: ChordEvent;
+  effectiveKey: KeySignatureSpec;
+  timeSignature: TimeSignatureSpec;
+  sectionBars: number;
+  onClose: () => void;
+}
+
+const CUSTOM_QUALITIES: { value: ChordQuality; label: string }[] = [
+  { value: '', label: 'Major' },
+  { value: 'm', label: 'm' },
+  { value: '7', label: '7' },
+  { value: 'maj7', label: 'maj7' },
+  { value: 'm7', label: 'm7' },
+  { value: 'm7b5', label: 'm7♭5' },
+  { value: 'dim7', label: 'dim7' },
+  { value: 'dim', label: 'dim' },
+  { value: 'aug', label: 'aug' },
+  { value: 'sus4', label: 'sus4' },
+  { value: 'sus2', label: 'sus2' },
+  { value: 'add9', label: 'add9' },
+  { value: 'madd9', label: 'madd9' },
+  { value: '6', label: '6' },
+  { value: 'm6', label: 'm6' },
+  { value: '9', label: '9' },
+  { value: 'maj9', label: 'maj9' },
+  { value: 'm9', label: 'm9' },
+];
+
+const TENSION_OPTIONS = ['9', 'b9', '#9', '11', '#11', '13', 'b13'];
+
+export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
+  startTick,
+  existingChord,
+  effectiveKey,
+  timeSignature,
+  sectionBars,
+  onClose,
+}) => {
+  const { upsertChord, deleteChord, replaceSectionChords } = useProjectStore();
+  const voicingMode = useProjectStore(
+    (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
+  );
+  const ticksPerBar = getTicksPerBar(timeSignature, PPQ);
+
+  const [tab, setTab] = useState<'diatonic' | 'borrow' | 'custom' | 'presets'>(
+    existingChord?.isBorrowed ? 'borrow' : 'diatonic'
+  );
+  const [useSevenths, setUseSevenths] = useState(true);
+  const [durationTick, setDurationTick] = useState<number>(
+    existingChord?.durationTick ?? ticksPerBar
+  );
+
+  // Modifier state (applied when placing diatonic/borrowed or custom)
+  const [bassNote, setBassNote] = useState<string>(existingChord?.bass ?? '');
+  const [tensions, setTensions] = useState<string[]>(existingChord?.tensions ?? []);
+
+  // Custom tab state
+  const [customRoot, setCustomRoot] = useState<string>(existingChord?.root ?? effectiveKey.root);
+  const [customQuality, setCustomQuality] = useState<ChordQuality>(existingChord?.quality ?? 'maj7');
+
+  const diatonicList = useMemo(
+    () => getDiatonicChords(effectiveKey, useSevenths),
+    [effectiveKey, useSevenths]
+  );
+
+  const borrowedGroups = useMemo(
+    () => getBorrowedChordGroups(effectiveKey, useSevenths),
+    [effectiveKey, useSevenths]
+  );
+
+  const barNum = Math.floor(startTick / ticksPerBar) + 1;
+  const beatNum = Math.floor((startTick % ticksPerBar) / PPQ) + 1;
+
+  const durationChoices = [
+    { label: '1拍', ticks: PPQ },
+    { label: '2拍', ticks: PPQ * 2 },
+    { label: '1小節', ticks: ticksPerBar },
+    { label: '2小節', ticks: ticksPerBar * 2 },
+  ];
+
+  const handlePickCandidate = (cand: ChordCandidate) => {
+    const chordPayload = {
+      id: existingChord?.id,
+      startTick,
+      durationTick,
+      root: cand.root,
+      quality: cand.quality,
+      bass: bassNote || null,
+      tensions,
+      isBorrowed: cand.isBorrowed,
+      borrowCategory: cand.borrowCategory,
+      borrowLabel: cand.borrowLabel,
+      degreeLabel: cand.roman,
+    };
+    audioEngine.previewChord(chordPayload, voicingMode, 0.7);
+    upsertChord(chordPayload);
+    onClose();
+  };
+
+  const handlePlaceCustom = () => {
+    const chordPayload = {
+      id: existingChord?.id,
+      startTick,
+      durationTick,
+      root: customRoot,
+      quality: customQuality,
+      bass: bassNote || null,
+      tensions,
+      isBorrowed: true,
+      borrowCategory: 'custom' as const,
+      borrowLabel: 'カスタム',
+      degreeLabel: 'Custom',
+    };
+    audioEngine.previewChord(chordPayload, voicingMode, 0.7);
+    upsertChord(chordPayload);
+    onClose();
+  };
+
+  const toggleTension = (t: string) => {
+    setTensions((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[88dvh] w-full max-w-xl flex-col rounded-t-3xl border border-slate-700/80 bg-slate-900 shadow-2xl sm:rounded-3xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div>
+            <h3 className="text-sm font-bold text-white">
+              コード選択（{barNum}小節目 {beatNum}拍目）
+            </h3>
+            <p className="text-[11px] text-slate-400">
+              スケール: {effectiveKey.root.replace('b', '♭').replace('#', '♯')}{' '}
+              {SCALE_MAP[effectiveKey.scale].jaName}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {existingChord && (
+              <button
+                type="button"
+                onClick={() => {
+                  deleteChord(existingChord.id);
+                  onClose();
+                }}
+                className="flex items-center gap-1 rounded-lg bg-rose-950/80 px-2.5 py-1.5 text-xs font-medium text-rose-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> 削除
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Duration & 7th controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 bg-slate-950/50 px-4 py-2">
+          <div className="flex items-center gap-1">
+            <span className="mr-1 text-[11px] text-slate-400">長さ:</span>
+            {durationChoices.map((d) => (
+              <button
+                key={d.label}
+                type="button"
+                onClick={() => setDurationTick(d.ticks)}
+                className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
+                  durationTick === d.ticks
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center rounded-lg bg-slate-800 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setUseSevenths(false)}
+              className={`rounded-md px-2 py-0.5 font-semibold ${
+                !useSevenths ? 'bg-slate-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              3和音
+            </button>
+            <button
+              type="button"
+              onClick={() => setUseSevenths(true)}
+              className={`rounded-md px-2 py-0.5 font-semibold ${
+                useSevenths ? 'bg-slate-600 text-white' : 'text-slate-400'
+              }`}
+            >
+              4和音(7th)
+            </button>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="grid grid-cols-4 border-b border-slate-800 px-2 pt-2 text-xs font-semibold">
+          {[
+            { id: 'diatonic', label: 'ダイアトニック' },
+            { id: 'borrow', label: '借用和音' },
+            { id: 'custom', label: 'カスタム' },
+            { id: 'presets', label: '定番進行' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id as typeof tab)}
+              className={`border-b-2 pb-2.5 text-center transition ${
+                tab === t.id
+                  ? t.id === 'borrow'
+                    ? 'border-fuchsia-400 text-fuchsia-300'
+                    : 'border-sky-400 text-sky-300'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Tab Body */}
+        <div className="flex-1 overflow-y-auto p-4">
+          {tab === 'diatonic' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {diatonicList.map((cand) => (
+                  <button
+                    key={cand.roman}
+                    type="button"
+                    onClick={() => handlePickCandidate(cand)}
+                    className="flex flex-col items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 py-3 text-center transition hover:bg-sky-500/25 active:scale-95"
+                  >
+                    <span className="text-[10px] font-medium text-sky-300/80">{cand.roman}</span>
+                    <span className="mt-0.5 text-base font-bold text-white">
+                      {formatChordSymbol({
+                        root: cand.root,
+                        quality: cand.quality,
+                        tensions,
+                        bass: bassNote || null,
+                      })}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Optional Slash Bass & Tensions */}
+              <ModifierPanel
+                bassNote={bassNote}
+                setBassNote={setBassNote}
+                tensions={tensions}
+                toggleTension={toggleTension}
+              />
+            </div>
+          )}
+
+          {tab === 'borrow' && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2 text-[11px] text-fuchsia-200">
+                <Sparkles className="h-4 w-4 shrink-0 text-fuchsia-400" />
+                <span>
+                  選択中のスケール外から「定番の借用和音」を自動提案します。配置区間ではピアノロールのガイドも自動で追従します。
+                </span>
+              </div>
+
+              {borrowedGroups.map((group) => (
+                <div key={group.category}>
+                  <h4 className="text-xs font-bold text-fuchsia-200">{group.title}</h4>
+                  <p className="mb-2 text-[11px] text-slate-400">{group.description}</p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {group.chords.map((cand, idx) => (
+                      <button
+                        key={`${cand.symbol}_${idx}`}
+                        type="button"
+                        onClick={() => handlePickCandidate(cand)}
+                        className="flex flex-col items-start rounded-xl border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-2.5 text-left transition hover:bg-fuchsia-500/20 active:scale-95"
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="text-sm font-bold text-white">
+                            {formatChordSymbol({
+                              root: cand.root,
+                              quality: cand.quality,
+                              tensions,
+                              bass: bassNote || null,
+                            })}
+                          </span>
+                          <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200">
+                            {cand.roman}
+                          </span>
+                        </div>
+                        {cand.hint && (
+                          <span className="mt-1 line-clamp-1 text-[10px] text-slate-400">
+                            {cand.hint}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              <ModifierPanel
+                bassNote={bassNote}
+                setBassNote={setBassNote}
+                tensions={tensions}
+                toggleTension={toggleTension}
+              />
+            </div>
+          )}
+
+          {tab === 'custom' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-2xl border border-slate-700 bg-slate-950 px-4 py-3">
+                <div>
+                  <span className="text-[11px] text-slate-400">作成中のコード</span>
+                  <div className="text-2xl font-bold text-white">
+                    {formatChordSymbol({
+                      root: customRoot,
+                      quality: customQuality,
+                      tensions,
+                      bass: bassNote || null,
+                    })}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      audioEngine.previewChord(
+                        {
+                          root: customRoot,
+                          quality: customQuality,
+                          tensions,
+                          bass: bassNote || null,
+                        },
+                        voicingMode,
+                        0.75
+                      )
+                    }
+                    className="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 active:scale-95"
+                  >
+                    試聴
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePlaceCustom}
+                    className="rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 active:scale-95"
+                  >
+                    配置する
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-slate-400">ルート音</div>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {ROOT_NOTES.map((r) => (
+                    <button
+                      key={r.value}
+                      type="button"
+                      onClick={() => setCustomRoot(r.value)}
+                      className={`rounded-lg py-2 text-xs font-semibold ${
+                        customRoot === r.value
+                          ? 'bg-sky-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      {r.value.replace('b', '♭').replace('#', '♯')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-medium text-slate-400">コードクオリティ</div>
+                <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+                  {CUSTOM_QUALITIES.map((q) => (
+                    <button
+                      key={q.label}
+                      type="button"
+                      onClick={() => setCustomQuality(q.value)}
+                      className={`rounded-lg py-2 text-xs font-semibold ${
+                        customQuality === q.value
+                          ? 'bg-fuchsia-500 text-white'
+                          : 'bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ModifierPanel
+                bassNote={bassNote}
+                setBassNote={setBassNote}
+                tensions={tensions}
+                toggleTension={toggleTension}
+              />
+            </div>
+          )}
+
+          {tab === 'presets' && (
+            <div className="space-y-2.5">
+              <p className="text-xs text-slate-400">
+                現在のキーへ自動移調し、このセクション全体にコード進行を一括配置します。
+              </p>
+              {CHORD_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    const chords = instantiatePresetChords(
+                      preset,
+                      effectiveKey,
+                      timeSignature,
+                      sectionBars,
+                      PPQ
+                    );
+                    replaceSectionChords(chords);
+                    if (chords[0]) audioEngine.previewChord(chords[0], voicingMode, 0.7);
+                    onClose();
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-left transition hover:border-sky-500/50 active:scale-[0.99]"
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5 text-sm font-bold text-white">
+                      <Wand2 className="h-3.5 w-3.5 text-sky-400" />
+                      {preset.name}
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-400">{preset.description}</div>
+                  </div>
+                  <span className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs font-semibold text-sky-300">
+                    適用
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const ModifierPanel: React.FC<{
+  bassNote: string;
+  setBassNote: (v: string) => void;
+  tensions: string[];
+  toggleTension: (t: string) => void;
+}> = ({ bassNote, setBassNote, tensions, toggleTension }) => (
+  <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+    <div>
+      <div className="mb-1.5 text-[11px] font-medium text-slate-400">テンション追加（任意）</div>
+      <div className="flex flex-wrap gap-1.5">
+        {TENSION_OPTIONS.map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => toggleTension(t)}
+            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+              tensions.includes(t)
+                ? 'bg-amber-500 text-slate-950'
+                : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+    </div>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[11px] font-medium text-slate-400">オンコード（ベース音指定）</span>
+      <select
+        value={bassNote}
+        onChange={(e) => setBassNote(e.target.value)}
+        className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-white"
+      >
+        <option value="">なし（ルート音）</option>
+        {ROOT_NOTES.map((r) => (
+          <option key={r.value} value={r.value}>
+            /{r.value.replace('b', '♭').replace('#', '♯')}
+          </option>
+        ))}
+      </select>
+    </div>
+  </div>
+);
