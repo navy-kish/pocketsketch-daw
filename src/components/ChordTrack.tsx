@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Plus, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { GripVertical, Plus, Sparkles } from 'lucide-react';
 import {
   PPQ,
   formatChordSymbol,
@@ -23,6 +23,42 @@ interface ChordTrackProps {
   onSeekPlayhead: (tick: number, commit?: boolean) => void;
 }
 
+type ActiveChordEdit = {
+  kind: 'move' | 'resize';
+  pointerId: number;
+  chordId: string;
+  startClientX: number;
+  initialStartTick: number;
+  initialDurationTick: number;
+  currentStartTick: number;
+  currentDurationTick: number;
+};
+
+type PendingMoveHold = {
+  pointerId: number;
+  pointerType: string;
+  chord: ChordEvent;
+  startClientX: number;
+  startClientY: number;
+  timerId: number | null;
+};
+
+interface ChordPreviewState {
+  chordId: string;
+  startTick: number;
+  durationTick: number;
+  mode: 'move' | 'resize';
+}
+
+function formatBeatsBadge(durationTick: number, ticksPerBar: number): string {
+  const beats = Math.round(durationTick / PPQ);
+  const beatsPerBar = Math.round(ticksPerBar / PPQ);
+  if (beats >= beatsPerBar && beats % beatsPerBar === 0) {
+    return `${beats / beatsPerBar}小節`;
+  }
+  return `${beats}拍`;
+}
+
 export const ChordTrack: React.FC<ChordTrackProps> = ({
   section,
   timeSignature,
@@ -37,12 +73,19 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   const voicingMode = useProjectStore(
     (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
   );
+  const updateChordTiming = useProjectStore((s) => s.updateChordTiming);
 
-  // Ruler playhead scrub state (completely separate from chord lane!)
+  // Ruler playhead scrub state
   const rulerViewportRef = useRef<HTMLDivElement>(null);
+  const chordViewportRef = useRef<HTMLDivElement>(null);
   const scrubbingPointerIdRef = useRef<number | null>(null);
   const lastScrubTickRef = useRef<number>(playheadTick);
   const [isScrubbing, setIsScrubbing] = useState(false);
+
+  // Direct chord move / resize refs & preview state
+  const chordEditRef = useRef<ActiveChordEdit | null>(null);
+  const pendingMoveRef = useRef<PendingMoveHold | null>(null);
+  const [previewEdit, setPreviewEdit] = useState<ChordPreviewState | null>(null);
 
   // Chord lane horizontal swipe state
   const swipeRef = useRef<{
@@ -57,17 +100,145 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   const totalWidth = (totalTicks / PPQ) * pxPerQuarter;
   const beatsPerBar = ticksPerBar / PPQ;
 
+  // Non-passive touchmove guard ONLY while actively resizing or hold-moving a chord
+  useEffect(() => {
+    const el = chordViewportRef.current;
+    if (!el) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (chordEditRef.current !== null) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => el.removeEventListener('touchmove', onTouchMove);
+  }, []);
+
+  // Global window pointermove/up while actively editing a chord (smooth even outside lane)
+  useEffect(() => {
+    const onWindowPointerMove = (e: PointerEvent) => {
+      // Check pending move cancellation or mouse immediate drag start
+      const pending = pendingMoveRef.current;
+      if (pending && pending.pointerId === e.pointerId) {
+        const dx = e.clientX - pending.startClientX;
+        const dy = e.clientY - pending.startClientY;
+        const dist = Math.hypot(dx, dy);
+        if (pending.pointerType === 'mouse' && Math.abs(dx) >= 6) {
+          if (pending.timerId !== null) window.clearTimeout(pending.timerId);
+          pendingMoveRef.current = null;
+          const ch = pending.chord;
+          chordEditRef.current = {
+            kind: 'move',
+            pointerId: e.pointerId,
+            chordId: ch.id,
+            startClientX: pending.startClientX,
+            initialStartTick: ch.startTick,
+            initialDurationTick: ch.durationTick,
+            currentStartTick: ch.startTick,
+            currentDurationTick: ch.durationTick,
+          };
+          setPreviewEdit({
+            chordId: ch.id,
+            startTick: ch.startTick,
+            durationTick: ch.durationTick,
+            mode: 'move',
+          });
+        } else if (pending.pointerType !== 'mouse' && dist >= 8) {
+          // User swiped quickly before hold timer -> cancel move so timeline scrolls smoothly!
+          if (pending.timerId !== null) window.clearTimeout(pending.timerId);
+          pendingMoveRef.current = null;
+        }
+      }
+
+      const edit = chordEditRef.current;
+      if (!edit || edit.pointerId !== e.pointerId) return;
+
+      const dx = e.clientX - edit.startClientX;
+      const deltaBeats = Math.round(dx / pxPerQuarter);
+
+      if (edit.kind === 'resize') {
+        const nextDur = Math.max(
+          PPQ,
+          Math.min(totalTicks - edit.initialStartTick, edit.initialDurationTick + deltaBeats * PPQ)
+        );
+        if (nextDur !== edit.currentDurationTick) {
+          edit.currentDurationTick = nextDur;
+          setPreviewEdit({
+            chordId: edit.chordId,
+            startTick: edit.initialStartTick,
+            durationTick: nextDur,
+            mode: 'resize',
+          });
+        }
+      } else {
+        const maxStart = Math.max(0, totalTicks - edit.initialDurationTick);
+        const nextStart = Math.max(
+          0,
+          Math.min(maxStart, edit.initialStartTick + deltaBeats * PPQ)
+        );
+        if (nextStart !== edit.currentStartTick) {
+          edit.currentStartTick = nextStart;
+          setPreviewEdit({
+            chordId: edit.chordId,
+            startTick: nextStart,
+            durationTick: edit.initialDurationTick,
+            mode: 'move',
+          });
+        }
+      }
+
+      // Gentle edge auto-pan while dragging chord near viewport edge
+      const viewport = chordViewportRef.current;
+      if (viewport) {
+        const rect = viewport.getBoundingClientRect();
+        const relX = e.clientX - rect.left;
+        if (relX > rect.width - 24) {
+          onScrollLeftChange(Math.min(Math.max(0, totalWidth - rect.width), scrollLeft + 12));
+        } else if (relX < 24) {
+          onScrollLeftChange(Math.max(0, scrollLeft - 12));
+        }
+      }
+    };
+
+    const finishChordEdit = (e: PointerEvent) => {
+      const pending = pendingMoveRef.current;
+      if (pending && pending.pointerId === e.pointerId) {
+        if (pending.timerId !== null) window.clearTimeout(pending.timerId);
+        pendingMoveRef.current = null;
+      }
+
+      const edit = chordEditRef.current;
+      if (!edit || edit.pointerId !== e.pointerId) return;
+      chordEditRef.current = null;
+      setPreviewEdit(null);
+      suppressClickUntilRef.current = performance.now() + 300;
+
+      if (edit.kind === 'resize' && edit.currentDurationTick !== edit.initialDurationTick) {
+        updateChordTiming(edit.chordId, { durationTick: edit.currentDurationTick });
+      } else if (edit.kind === 'move' && edit.currentStartTick !== edit.initialStartTick) {
+        updateChordTiming(edit.chordId, { startTick: edit.currentStartTick });
+      }
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', finishChordEdit);
+    window.addEventListener('pointercancel', finishChordEdit);
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', finishChordEdit);
+      window.removeEventListener('pointercancel', finishChordEdit);
+    };
+  }, [pxPerQuarter, totalTicks, totalWidth, scrollLeft, onScrollLeftChange, updateChordTiming]);
+
   const clientXToSnappedTick = (clientX: number): number => {
     const viewport = rulerViewportRef.current;
     if (!viewport) return 0;
     const rect = viewport.getBoundingClientRect();
     const x = clientX - rect.left + scrollLeft;
     const rawTick = Math.max(0, Math.min(totalTicks - PPQ, (x / pxPerQuarter) * PPQ));
-    // Snap to nearest quarter note (beat) for crisp, reliable positioning
     return Math.max(0, Math.min(totalTicks - PPQ, Math.round(rawTick / PPQ) * PPQ));
   };
 
-  // --- Playhead Ruler Pointer Handlers (Drag to Scrub!) ---
+  // --- Playhead Ruler Pointer Handlers (Drag to Scrub) ---
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
@@ -89,7 +260,6 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
       onSeekPlayhead(snapped, false);
     }
 
-    // Gentle auto-pan when scrubbing near viewport edges
     const viewport = rulerViewportRef.current;
     if (viewport) {
       const rect = viewport.getBoundingClientRect();
@@ -111,9 +281,84 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
     onSeekPlayhead(snapped, true);
   };
 
+  // --- Chord Block Direct Edit Handlers ---
+  const handleChordBodyPointerDown = (e: React.PointerEvent<HTMLDivElement>, ch: ChordEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const pointerId = e.pointerId;
+    const pointerType = e.pointerType;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+
+    if (pendingMoveRef.current?.timerId) {
+      window.clearTimeout(pendingMoveRef.current.timerId);
+    }
+
+    const timerId =
+      pointerType === 'mouse'
+        ? null
+        : window.setTimeout(() => {
+            const p = pendingMoveRef.current;
+            if (!p || p.pointerId !== pointerId) return;
+            pendingMoveRef.current = null;
+            swipeRef.current = null; // stop timeline swipe once move starts
+            chordEditRef.current = {
+              kind: 'move',
+              pointerId,
+              chordId: ch.id,
+              startClientX,
+              initialStartTick: ch.startTick,
+              initialDurationTick: ch.durationTick,
+              currentStartTick: ch.startTick,
+              currentDurationTick: ch.durationTick,
+            };
+            setPreviewEdit({
+              chordId: ch.id,
+              startTick: ch.startTick,
+              durationTick: ch.durationTick,
+              mode: 'move',
+            });
+          }, 210);
+
+    pendingMoveRef.current = {
+      pointerId,
+      pointerType,
+      chord: ch,
+      startClientX,
+      startClientY,
+      timerId,
+    };
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>, ch: ChordEvent) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.stopPropagation();
+    swipeRef.current = null;
+    if (pendingMoveRef.current?.timerId) {
+      window.clearTimeout(pendingMoveRef.current.timerId);
+      pendingMoveRef.current = null;
+    }
+    chordEditRef.current = {
+      kind: 'resize',
+      pointerId: e.pointerId,
+      chordId: ch.id,
+      startClientX: e.clientX,
+      initialStartTick: ch.startTick,
+      initialDurationTick: ch.durationTick,
+      currentStartTick: ch.startTick,
+      currentDurationTick: ch.durationTick,
+    };
+    setPreviewEdit({
+      chordId: ch.id,
+      startTick: ch.startTick,
+      durationTick: ch.durationTick,
+      mode: 'resize',
+    });
+  };
+
   // --- Chord Lane Touch Swipe & Tap Handlers ---
   const handleChordTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1) return;
+    if (chordEditRef.current !== null) return;
     swipeRef.current = {
       startX: e.touches[0].clientX,
       startScrollLeft: scrollLeft,
@@ -122,6 +367,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   };
 
   const handleChordTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (chordEditRef.current !== null) return;
     const sw = swipeRef.current;
     if (!sw || e.touches.length !== 1) return;
     const dx = sw.startX - e.touches[0].clientX;
@@ -168,9 +414,9 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         </div>
       </div>
 
-      {/* Right Timeline Stack (Ruler & Chord Lane clearly separated) */}
+      {/* Right Timeline Stack */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Row A: Draggable Playhead Ruler (touch-none dedicated to playhead scrubbing) */}
+        {/* Row A: Draggable Playhead Ruler */}
         <div
           ref={rulerViewportRef}
           onPointerDown={handleRulerPointerDown}
@@ -209,7 +455,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
               );
             })}
 
-            {/* Logic-style Playhead Handle (draggable thumb) */}
+            {/* Playhead Handle */}
             <div
               style={{ transform: `translateX(${playheadX}px)` }}
               className="pointer-events-none absolute inset-y-0 left-0 z-20"
@@ -247,8 +493,9 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
           </div>
         </div>
 
-        {/* Row B: Spacious Chord Placement Lane (dedicated to chord editing & horizontal scroll) */}
+        {/* Row B: Chord Placement, Hold-to-Move & Drag-to-Resize Lane */}
         <div
+          ref={chordViewportRef}
           onTouchStart={handleChordTouchStart}
           onTouchMove={handleChordTouchMove}
           onTouchEnd={handleChordTouchEnd}
@@ -262,7 +509,6 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
             }}
             className="relative h-full cursor-pointer"
           >
-            {/* Bar & subtle beat grid dividers */}
             {Array.from({ length: section.bars }).map((_, barIdx) => {
               const left = ((barIdx * ticksPerBar) / PPQ) * pxPerQuarter;
               const width = (ticksPerBar / PPQ) * pxPerQuarter;
@@ -291,13 +537,20 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
             )}
 
             {section.chords.map((ch) => {
-              const left = (ch.startTick / PPQ) * pxPerQuarter;
-              const width = Math.max(30, (ch.durationTick / PPQ) * pxPerQuarter - 3);
+              const isEditing = previewEdit?.chordId === ch.id;
+              const displayStart = isEditing ? previewEdit.startTick : ch.startTick;
+              const displayDuration = isEditing ? previewEdit.durationTick : ch.durationTick;
+
+              const left = (displayStart / PPQ) * pxPerQuarter;
+              const width = Math.max(34, (displayDuration / PPQ) * pxPerQuarter - 3);
               const symbol = formatChordSymbol(ch);
+              const barNum = Math.floor(displayStart / ticksPerBar) + 1;
+              const beatNum = Math.floor((displayStart % ticksPerBar) / PPQ) + 1;
+
               return (
-                <button
+                <div
                   key={ch.id}
-                  type="button"
+                  onPointerDown={(e) => handleChordBodyPointerDown(e, ch)}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (performance.now() < suppressClickUntilRef.current) return;
@@ -305,18 +558,29 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                     onSelectSlot(ch.startTick, ch);
                   }}
                   style={{ left: left + 1.5, width }}
-                  className={`absolute top-1.5 bottom-1.5 flex items-center justify-between overflow-hidden rounded-lg border px-2 text-left transition active:scale-[0.98] ${
-                    ch.isBorrowed
-                      ? 'border-fuchsia-400/65 bg-gradient-to-r from-fuchsia-600/35 to-amber-500/25 text-fuchsia-100'
-                      : 'border-sky-400/55 bg-sky-500/20 text-sky-100'
+                  className={`absolute top-1 bottom-1 flex items-center justify-between overflow-hidden rounded-lg border pl-2 pr-0 text-left transition-shadow select-none ${
+                    isEditing
+                      ? 'z-30 scale-[1.02] border-amber-300 bg-sky-500/35 ring-2 ring-amber-300/80 shadow-lg shadow-black/50'
+                      : ch.isBorrowed
+                        ? 'z-10 border-fuchsia-400/65 bg-gradient-to-r from-fuchsia-600/35 to-amber-500/25 text-fuchsia-100'
+                        : 'z-10 border-sky-400/55 bg-sky-500/20 text-sky-100'
                   }`}
                 >
-                  <div className="min-w-0 truncate">
+                  <div className="min-w-0 flex-1 truncate pr-1">
                     <div className="flex items-center gap-1">
-                      <span className="truncate text-xs font-bold leading-tight">{symbol}</span>
-                      {ch.isBorrowed && (
+                      <span className="truncate text-xs font-bold leading-tight text-white">
+                        {symbol}
+                      </span>
+                      {ch.isBorrowed && !isEditing && (
                         <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-fuchsia-500/40 px-1 py-0.5 text-[9px] font-semibold text-fuchsia-100">
                           <Sparkles className="h-2.5 w-2.5" />借
+                        </span>
+                      )}
+                      {isEditing && (
+                        <span className="shrink-0 rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold text-slate-950">
+                          {previewEdit.mode === 'resize'
+                            ? formatBeatsBadge(displayDuration, ticksPerBar)
+                            : `${barNum}.${beatNum}`}
                         </span>
                       )}
                     </div>
@@ -324,14 +588,29 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                       <div className="truncate text-[9px] text-slate-300/80">{ch.degreeLabel}</div>
                     )}
                   </div>
-                </button>
+
+                  {/* Dedicated Right-Edge Resize Handle */}
+                  <div
+                    onPointerDown={(e) => handleResizePointerDown(e, ch)}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ touchAction: 'none' }}
+                    title="左右にドラッグしてコードの長さを変更"
+                    className={`flex h-full w-5 shrink-0 cursor-ew-resize items-center justify-center border-l transition ${
+                      isEditing && previewEdit.mode === 'resize'
+                        ? 'border-amber-300 bg-amber-400/40 text-amber-100'
+                        : 'border-white/15 bg-black/20 text-white/60 hover:bg-white/15 hover:text-white'
+                    }`}
+                  >
+                    <GripVertical className="h-3.5 w-3.5" />
+                  </div>
+                </div>
               );
             })}
 
-            {/* Subtle vertical playhead line across chord lane (non-blocking) */}
+            {/* Subtle vertical playhead line */}
             <div
               style={{ transform: `translateX(${playheadX}px)` }}
-              className="pointer-events-none absolute inset-y-0 left-0 z-10 w-0.5 bg-amber-400/70"
+              className="pointer-events-none absolute inset-y-0 left-0 z-20 w-0.5 bg-amber-400/70"
             />
           </div>
         </div>

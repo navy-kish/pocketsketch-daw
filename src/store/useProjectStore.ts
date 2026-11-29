@@ -108,6 +108,11 @@ interface ProjectStoreState {
   // Chord actions
   upsertChord: (chord: Omit<ChordEvent, 'id'> & { id?: string }) => void;
   updateChordDuration: (chordId: string, durationTick: number) => void;
+  moveChord: (chordId: string, startTick: number) => void;
+  updateChordTiming: (
+    chordId: string,
+    patch: { startTick?: number; durationTick?: number }
+  ) => void;
   deleteChord: (chordId: string) => void;
   replaceSectionChords: (chords: ChordEvent[]) => void;
 
@@ -501,19 +506,58 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   updateChordDuration: (chordId, durationTick) => {
+    get().updateChordTiming(chordId, { durationTick });
+  },
+
+  moveChord: (chordId, startTick) => {
+    get().updateChordTiming(chordId, { startTick });
+  },
+
+  updateChordTiming: (chordId, patch) => {
     const sec = get().getActiveSection();
     if (!sec) return;
     get().mutateCurrentProject((draft) => {
       const targetSec = draft.sections.find((s) => s.id === sec.id);
       if (!targetSec) return;
-      const ch = targetSec.chords.find((c) => c.id === chordId);
-      if (!ch) return;
+      const target = targetSec.chords.find((c) => c.id === chordId);
+      if (!target) return;
+
       const maxTick = targetSec.bars * getTicksPerBar(draft.timeSignature, draft.ppq);
-      const nextChord = targetSec.chords
-        .filter((c) => c.id !== chordId && c.startTick > ch.startTick)
-        .sort((a, b) => a.startTick - b.startTick)[0];
-      const limit = nextChord ? nextChord.startTick : maxTick;
-      ch.durationTick = Math.max(PPQ, Math.min(limit - ch.startTick, durationTick));
+      const nextStart = Math.max(
+        0,
+        Math.min(maxTick - PPQ, patch.startTick ?? target.startTick)
+      );
+      const nextDur = Math.max(
+        PPQ,
+        Math.min(maxTick - nextStart, patch.durationTick ?? target.durationTick)
+      );
+      const nextEnd = nextStart + nextDur;
+
+      // Resolve overlaps cleanly with other chords
+      const updated: ChordEvent[] = [];
+      for (const existing of targetSec.chords) {
+        if (existing.id === chordId) continue;
+        const exEnd = existing.startTick + existing.durationTick;
+        if (exEnd <= nextStart || existing.startTick >= nextEnd) {
+          updated.push(existing);
+        } else if (existing.startTick < nextStart) {
+          updated.push({ ...existing, durationTick: nextStart - existing.startTick });
+        } else if (exEnd > nextEnd) {
+          updated.push({
+            ...existing,
+            startTick: nextEnd,
+            durationTick: exEnd - nextEnd,
+          });
+        }
+      }
+
+      updated.push({
+        ...target,
+        startTick: nextStart,
+        durationTick: nextDur,
+      });
+      updated.sort((a, b) => a.startTick - b.startTick);
+      targetSec.chords = updated;
     });
   },
 
