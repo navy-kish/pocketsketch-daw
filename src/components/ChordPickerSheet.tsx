@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { Check, Sparkles, Trash2, Volume2, Wand2, X } from 'lucide-react';
 import {
   PPQ,
   ROOT_NOTES,
@@ -71,7 +71,13 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
     existingChord?.durationTick ?? ticksPerBar
   );
 
-  // Modifier state (applied when placing diatonic/borrowed or custom)
+  // Previewed (first-tap) chord waiting for second tap / confirmation
+  const [previewed, setPreviewed] = useState<{
+    key: string;
+    candidate: ChordCandidate;
+  } | null>(null);
+
+  // Modifier state
   const [bassNote, setBassNote] = useState<string>(existingChord?.bass ?? '');
   const [tensions, setTensions] = useState<string[]>(existingChord?.tensions ?? []);
 
@@ -99,7 +105,7 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
     { label: '2小節', ticks: ticksPerBar * 2 },
   ];
 
-  const handlePickCandidate = (cand: ChordCandidate) => {
+  const commitCandidate = (cand: ChordCandidate) => {
     const chordPayload = {
       id: existingChord?.id,
       startTick,
@@ -113,9 +119,28 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
       borrowLabel: cand.borrowLabel,
       degreeLabel: cand.roman,
     };
-    audioEngine.previewChord(chordPayload, voicingMode, 0.7);
+    audioEngine.previewChord(chordPayload, voicingMode, 0.55);
     upsertChord(chordPayload);
     onClose();
+  };
+
+  // Single tap -> audition & highlight; second tap (double-tap) -> place chord!
+  const handleTapCandidate = (cand: ChordCandidate, key: string) => {
+    if (previewed?.key === key) {
+      commitCandidate(cand);
+      return;
+    }
+    setPreviewed({ key, candidate: cand });
+    audioEngine.previewChord(
+      {
+        root: cand.root,
+        quality: cand.quality,
+        bass: bassNote || null,
+        tensions,
+      },
+      voicingMode,
+      0.85
+    );
   };
 
   const handlePlaceCustom = () => {
@@ -132,14 +157,54 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
       borrowLabel: 'カスタム',
       degreeLabel: 'Custom',
     };
-    audioEngine.previewChord(chordPayload, voicingMode, 0.7);
+    audioEngine.previewChord(chordPayload, voicingMode, 0.6);
     upsertChord(chordPayload);
     onClose();
   };
 
   const toggleTension = (t: string) => {
-    setTensions((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
+    const nextTensions = tensions.includes(t)
+      ? tensions.filter((x) => x !== t)
+      : [...tensions, t];
+    setTensions(nextTensions);
+    if (previewed && (tab === 'diatonic' || tab === 'borrow')) {
+      audioEngine.previewChord(
+        {
+          root: previewed.candidate.root,
+          quality: previewed.candidate.quality,
+          bass: bassNote || null,
+          tensions: nextTensions,
+        },
+        voicingMode,
+        0.75
+      );
+    }
   };
+
+  const handleBassChange = (nextBass: string) => {
+    setBassNote(nextBass);
+    if (previewed && (tab === 'diatonic' || tab === 'borrow')) {
+      audioEngine.previewChord(
+        {
+          root: previewed.candidate.root,
+          quality: previewed.candidate.quality,
+          bass: nextBass || null,
+          tensions,
+        },
+        voicingMode,
+        0.75
+      );
+    }
+  };
+
+  const previewedSymbol = previewed
+    ? formatChordSymbol({
+        root: previewed.candidate.root,
+        quality: previewed.candidate.quality,
+        tensions,
+        bass: bassNote || null,
+      })
+    : null;
 
   return (
     <div
@@ -207,7 +272,10 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
           <div className="flex items-center rounded-lg bg-slate-800 p-0.5 text-[11px]">
             <button
               type="button"
-              onClick={() => setUseSevenths(false)}
+              onClick={() => {
+                setUseSevenths(false);
+                setPreviewed(null);
+              }}
               className={`rounded-md px-2 py-0.5 font-semibold ${
                 !useSevenths ? 'bg-slate-600 text-white' : 'text-slate-400'
               }`}
@@ -216,7 +284,10 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setUseSevenths(true)}
+              onClick={() => {
+                setUseSevenths(true);
+                setPreviewed(null);
+              }}
               className={`rounded-md px-2 py-0.5 font-semibold ${
                 useSevenths ? 'bg-slate-600 text-white' : 'text-slate-400'
               }`}
@@ -251,35 +322,58 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
           ))}
         </div>
 
+        {/* Subtle interaction guide for Diatonic / Borrow tabs */}
+        {(tab === 'diatonic' || tab === 'borrow') && (
+          <div className="flex items-center justify-center gap-1.5 border-b border-slate-800/60 bg-slate-950/40 px-3 py-1.5 text-[11px] text-slate-300">
+            <Volume2 className="h-3.5 w-3.5 text-sky-400" />
+            <span>
+              <strong className="text-white">1回タップ</strong>で試し聞き・
+              <strong className="text-emerald-300">ダブルタップ</strong>で配置
+            </span>
+          </div>
+        )}
+
         {/* Tab Body */}
         <div className="flex-1 overflow-y-auto p-4">
           {tab === 'diatonic' && (
             <div className="space-y-4">
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                {diatonicList.map((cand) => (
-                  <button
-                    key={cand.roman}
-                    type="button"
-                    onClick={() => handlePickCandidate(cand)}
-                    className="flex flex-col items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 py-3 text-center transition hover:bg-sky-500/25 active:scale-95"
-                  >
-                    <span className="text-[10px] font-medium text-sky-300/80">{cand.roman}</span>
-                    <span className="mt-0.5 text-base font-bold text-white">
-                      {formatChordSymbol({
-                        root: cand.root,
-                        quality: cand.quality,
-                        tensions,
-                        bass: bassNote || null,
-                      })}
-                    </span>
-                  </button>
-                ))}
+                {diatonicList.map((cand) => {
+                  const candKey = `dia:${cand.root}:${cand.quality}:${cand.roman}`;
+                  const isPreviewed = previewed?.key === candKey;
+                  return (
+                    <button
+                      key={candKey}
+                      type="button"
+                      onClick={() => handleTapCandidate(cand, candKey)}
+                      className={`relative flex flex-col items-center justify-center rounded-xl border py-3 text-center transition active:scale-95 ${
+                        isPreviewed
+                          ? 'border-emerald-400 bg-sky-500/30 ring-2 ring-emerald-400/70'
+                          : 'border-sky-500/35 bg-sky-500/15 hover:bg-sky-500/25'
+                      }`}
+                    >
+                      <span className="text-[10px] font-medium text-sky-300/80">{cand.roman}</span>
+                      <span className="mt-0.5 text-base font-bold text-white">
+                        {formatChordSymbol({
+                          root: cand.root,
+                          quality: cand.quality,
+                          tensions,
+                          bass: bassNote || null,
+                        })}
+                      </span>
+                      {isPreviewed && (
+                        <span className="mt-1 rounded bg-emerald-400/90 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
+                          再タップで配置
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Optional Slash Bass & Tensions */}
               <ModifierPanel
                 bassNote={bassNote}
-                setBassNote={setBassNote}
+                setBassNote={handleBassChange}
                 tensions={tensions}
                 toggleTension={toggleTension}
               />
@@ -291,7 +385,7 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
               <div className="flex items-center gap-2 rounded-xl border border-fuchsia-500/30 bg-fuchsia-950/30 px-3 py-2 text-[11px] text-fuchsia-200">
                 <Sparkles className="h-4 w-4 shrink-0 text-fuchsia-400" />
                 <span>
-                  選択中のスケール外から「定番の借用和音」を自動提案します。配置区間ではピアノロールのガイドも自動で追従します。
+                  響きを聴き比べながら借用和音を選べます。配置区間ではピアノロールのガイドも自動で追従します。
                 </span>
               </div>
 
@@ -300,40 +394,54 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                   <h4 className="text-xs font-bold text-fuchsia-200">{group.title}</h4>
                   <p className="mb-2 text-[11px] text-slate-400">{group.description}</p>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {group.chords.map((cand, idx) => (
-                      <button
-                        key={`${cand.symbol}_${idx}`}
-                        type="button"
-                        onClick={() => handlePickCandidate(cand)}
-                        className="flex flex-col items-start rounded-xl border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-2.5 text-left transition hover:bg-fuchsia-500/20 active:scale-95"
-                      >
-                        <div className="flex w-full items-center justify-between">
-                          <span className="text-sm font-bold text-white">
-                            {formatChordSymbol({
-                              root: cand.root,
-                              quality: cand.quality,
-                              tensions,
-                              bass: bassNote || null,
-                            })}
-                          </span>
-                          <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200">
-                            {cand.roman}
-                          </span>
-                        </div>
-                        {cand.hint && (
-                          <span className="mt-1 line-clamp-1 text-[10px] text-slate-400">
-                            {cand.hint}
-                          </span>
-                        )}
-                      </button>
-                    ))}
+                    {group.chords.map((cand, idx) => {
+                      const candKey = `bor:${group.category}:${cand.root}:${cand.quality}:${idx}`;
+                      const isPreviewed = previewed?.key === candKey;
+                      return (
+                        <button
+                          key={candKey}
+                          type="button"
+                          onClick={() => handleTapCandidate(cand, candKey)}
+                          className={`flex flex-col items-start rounded-xl border px-3 py-2.5 text-left transition active:scale-95 ${
+                            isPreviewed
+                              ? 'border-emerald-400 bg-fuchsia-500/30 ring-2 ring-emerald-400/70'
+                              : 'border-fuchsia-500/35 bg-fuchsia-500/10 hover:bg-fuchsia-500/20'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-1">
+                            <span className="text-sm font-bold text-white">
+                              {formatChordSymbol({
+                                root: cand.root,
+                                quality: cand.quality,
+                                tensions,
+                                bass: bassNote || null,
+                              })}
+                            </span>
+                            {isPreviewed ? (
+                              <span className="rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
+                                再タップで配置
+                              </span>
+                            ) : (
+                              <span className="rounded bg-fuchsia-500/25 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-200">
+                                {cand.roman}
+                              </span>
+                            )}
+                          </div>
+                          {cand.hint && (
+                            <span className="mt-1 line-clamp-1 text-[10px] text-slate-400">
+                              {cand.hint}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
 
               <ModifierPanel
                 bassNote={bassNote}
-                setBassNote={setBassNote}
+                setBassNote={handleBassChange}
                 tensions={tensions}
                 toggleTension={toggleTension}
               />
@@ -376,7 +484,7 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                   <button
                     type="button"
                     onClick={handlePlaceCustom}
-                    className="rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 active:scale-95"
+                    className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 active:scale-95"
                   >
                     配置する
                   </button>
@@ -390,7 +498,14 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                     <button
                       key={r.value}
                       type="button"
-                      onClick={() => setCustomRoot(r.value)}
+                      onClick={() => {
+                        setCustomRoot(r.value);
+                        audioEngine.previewChord(
+                          { root: r.value, quality: customQuality, tensions, bass: bassNote || null },
+                          voicingMode,
+                          0.6
+                        );
+                      }}
                       className={`rounded-lg py-2 text-xs font-semibold ${
                         customRoot === r.value
                           ? 'bg-sky-500 text-slate-950'
@@ -410,7 +525,14 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
                     <button
                       key={q.label}
                       type="button"
-                      onClick={() => setCustomQuality(q.value)}
+                      onClick={() => {
+                        setCustomQuality(q.value);
+                        audioEngine.previewChord(
+                          { root: customRoot, quality: q.value, tensions, bass: bassNote || null },
+                          voicingMode,
+                          0.6
+                        );
+                      }}
                       className={`rounded-lg py-2 text-xs font-semibold ${
                         customQuality === q.value
                           ? 'bg-fuchsia-500 text-white'
@@ -425,7 +547,7 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
 
               <ModifierPanel
                 bassNote={bassNote}
-                setBassNote={setBassNote}
+                setBassNote={handleBassChange}
                 tensions={tensions}
                 toggleTension={toggleTension}
               />
@@ -470,6 +592,46 @@ export const ChordPickerSheet: React.FC<ChordPickerSheetProps> = ({
             </div>
           )}
         </div>
+
+        {/* Sticky Bottom Preview & Confirm Bar for Diatonic / Borrow tabs */}
+        {(tab === 'diatonic' || tab === 'borrow') && previewed && previewedSymbol && (
+          <div className="flex items-center justify-between gap-2 border-t border-slate-800 bg-slate-950/90 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  audioEngine.previewChord(
+                    {
+                      root: previewed.candidate.root,
+                      quality: previewed.candidate.quality,
+                      bass: bassNote || null,
+                      tensions,
+                    },
+                    voicingMode,
+                    0.85
+                  )
+                }
+                className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-sky-300 active:scale-95"
+                title="もう一度試し聞き"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
+              <div>
+                <div className="text-[10px] text-slate-400">試し聞き中</div>
+                <div className="text-base font-bold text-white">{previewedSymbol}</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => commitCandidate(previewed.candidate)}
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-400 px-5 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-95"
+            >
+              <Check className="h-4 w-4" />
+              配置する
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
