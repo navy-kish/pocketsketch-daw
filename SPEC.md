@@ -9,7 +9,9 @@
 
 ### 1.2 プラットフォーム・配信構成
 - **アプリ形態**: React + TypeScript + Vite によるモバイルファースト Web アプリ / PWA（将来的に Capacitor で iOS ネイティブ化可能）
-- **常時アクセス構成**: `systemd --user`（`pocketsketch-web.service`）にてポート `8081` で `dist/` を常時配信（LAN / Tailscale 経由で即アクセス）
+- **常時アクセス構成（Tailscale HTTPS・tailnet 限定）**:
+  - `systemd --user`（`pocketsketch-web.service`）にて `127.0.0.1:8081` のみに閉じて `dist/` を配信（外部への平文 HTTP 待ち受けなし）
+  - `tailscale serve --bg --https=8444 http://127.0.0.1:8081` により、Tailscale tailnet 内限定・自動 HTTPS で `https://ubuntu-kish.tailcf8e92.ts.net:8444` から安全にアクセス可能（iPhone Safari のオフライン PWA / AirDrop Web Share API もフル動作）
 - **オフライン自動保存**: IndexedDB（Dexie.js）により操作ごとにローカル即時保存、50ステップ Undo / Redo 対応
 
 ---

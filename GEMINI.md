@@ -3,7 +3,7 @@
 ## 技術構成・制約
 - React + TypeScript + Vite + Tailwind CSS + PWA（オフライン対応 Web アプリ）構成を維持する。
 - スマートフォン（特に iPhone 縦画面・片手持ち／右手親指操作）でのタッチ操作・スクロール・タップ入力が快適に動作することを最優先とする。
-- 本番ビルド成果物（`dist/`）は `systemd --user` の `pocketsketch-web.service`（ポート `8081`）から配信されるため、コード変更後は必ず `npm run build` で `dist/` を更新する。
+- 本番ビルド成果物（`dist/`）は `systemd --user` の `pocketsketch-web.service`（`127.0.0.1:8081` 限定）＋ Tailscale Serve（`https://ubuntu-kish.tailcf8e92.ts.net:8444`・tailnet 限定 HTTPS）から配信されるため、コード変更後は必ず `npm run build` で `dist/` を更新する。
 - Node.js は `~/.local/node/bin` に配置されているため、コマンド実行時は `export PATH="$HOME/.local/node/bin:$PATH"` を適用する。
 
 ## 作業完了時の必須フロー
