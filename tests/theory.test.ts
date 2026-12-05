@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { current, produce } from 'immer';
 import {
   getDiatonicChords,
   getKeySignatureInfo,
@@ -280,5 +281,21 @@ describe('Music Theory Engine', () => {
     const melodyOnlyResult = applyBarsPaste(sec, clipMelodyOnly, 2, 'melody', ts, idGen, PPQ);
     expect(melodyOnlyResult.chords[1].root).toBe('G'); // untouched!
     expect(melodyOnlyResult.melodyNotes[1].midi).toBe(72); // replaced with bar 1's C5
+
+    // 4. Regression test: works inside Immer produce() without DataCloneError on Proxy drafts
+    const immerResult = produce({ sections: [sec] }, (draft) => {
+      draft.sections[0] = applyBarsPaste(
+        current(draft.sections[0]),
+        clipBoth,
+        3,
+        'both',
+        ts,
+        idGen,
+        PPQ
+      );
+    });
+    expect(immerResult.sections[0].bars).toBe(4);
+    expect(immerResult.sections[0].chords).toHaveLength(4);
+    expect(immerResult.sections[0].melodyNotes).toHaveLength(4);
   });
 });

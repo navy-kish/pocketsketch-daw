@@ -780,6 +780,11 @@ export const EditorView: React.FC = () => {
           section={activeSection}
           timeSignature={project.timeSignature}
           onClose={() => setShowBarCopySheet(false)}
+          onApplied={(destStartBar) => {
+            const destTick = Math.max(0, (destStartBar - 1) * ticksPerBar);
+            const destX = (destTick / PPQ) * pxPerQuarter;
+            setScrollLeft(Math.max(0, destX - 16));
+          }}
         />
       )}
       {showExportModal && <MidiExportModal onClose={() => setShowExportModal(false)} />}

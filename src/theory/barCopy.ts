@@ -17,6 +17,13 @@ export interface BarClipboard {
   melodyNotes: Omit<MelodyNote, 'id'>[];
 }
 
+function cloneChordData<T extends Omit<ChordEvent, 'id'>>(c: T): T {
+  return {
+    ...c,
+    tensions: Array.isArray(c.tensions) ? [...c.tensions] : [],
+  };
+}
+
 /**
  * Extracts chords and/or melody notes from [startBar..endBar] (1-based inclusive)
  * as relative-tick deep copies ready to be pasted anywhere independently.
@@ -50,7 +57,7 @@ export function extractBarsSlice(
       if (dur <= 0) continue;
       const { id: _ignore, ...rest } = ch;
       chords.push({
-        ...structuredClone(rest),
+        ...cloneChordData(rest),
         startTick: clippedStart - rangeStart,
         durationTick: dur,
       });
@@ -116,7 +123,7 @@ export function applyBarsPaste(
     (pasteTarget === 'both' || pasteTarget === 'melody') &&
     (clipboard.target === 'both' || clipboard.target === 'melody');
 
-  let nextChords = section.chords.map((c) => structuredClone(c));
+  let nextChords = section.chords.map((c) => cloneChordData(c));
   if (pasteChords) {
     // Clear/trim existing chords inside destination range only
     const kept: ChordEvent[] = [];
@@ -130,7 +137,7 @@ export function applyBarsPaste(
         }
         if (exEnd > destEndTick) {
           kept.push({
-            ...structuredClone(ex),
+            ...cloneChordData(ex),
             id: makeId('ch'),
             startTick: destEndTick,
             durationTick: exEnd - destEndTick,
@@ -144,7 +151,7 @@ export function applyBarsPaste(
       const dur = Math.min(c.durationTick, maxTick - st);
       if (dur <= 0) continue;
       kept.push({
-        ...structuredClone(c),
+        ...cloneChordData(c),
         id: makeId('ch'),
         startTick: st,
         durationTick: dur,

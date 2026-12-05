@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { produce } from 'immer';
+import { current, produce } from 'immer';
 import {
   PPQ,
   getTicksPerBar,
@@ -546,12 +546,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     get().mutateCurrentProject((draft) => {
       const idx = draft.sections.findIndex((s) => s.id === sectionId);
       if (idx === -1) return;
-      const src = draft.sections[idx];
+      const src = current(draft.sections[idx]);
       const cloned: Section = {
-        ...structuredClone(src),
+        ...src,
         id: newId,
         name: `${src.name} 2`,
-        chords: src.chords.map((c) => ({ ...c, id: makeId('ch') })),
+        keyOverride: src.keyOverride ? { ...src.keyOverride } : null,
+        chords: src.chords.map((c) => ({ ...c, tensions: [...c.tensions], id: makeId('ch') })),
         melodyNotes: src.melodyNotes.map((n) => ({ ...n, id: makeId('mn') })),
       };
       draft.sections.splice(idx + 1, 0, cloned);
@@ -833,11 +834,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       const idx = draft.sections.findIndex((s) => s.id === sec.id);
       if (idx === -1) return;
       draft.sections[idx] = applyBarsPaste(
-        draft.sections[idx],
+        current(draft.sections[idx]),
         clip,
         destStartBar,
         effectiveTarget,
-        draft.timeSignature,
+        current(draft.timeSignature),
         makeId,
         draft.ppq
       );
@@ -857,11 +858,11 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       const idx = draft.sections.findIndex((s) => s.id === sec.id);
       if (idx === -1) return;
       draft.sections[idx] = applyBarsPaste(
-        draft.sections[idx],
+        current(draft.sections[idx]),
         clip,
         destStartBar,
         target,
-        draft.timeSignature,
+        current(draft.timeSignature),
         makeId,
         draft.ppq
       );

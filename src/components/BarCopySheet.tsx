@@ -17,6 +17,7 @@ interface BarCopySheetProps {
   section: Section;
   timeSignature: TimeSignatureSpec;
   onClose: () => void;
+  onApplied?: (destStartBar: number) => void;
 }
 
 const TARGET_OPTIONS: { id: CopyTarget; label: string; desc: string }[] = [
@@ -29,6 +30,7 @@ export const BarCopySheet: React.FC<BarCopySheetProps> = ({
   section,
   timeSignature,
   onClose,
+  onApplied,
 }) => {
   const {
     barClipboard,
@@ -81,12 +83,14 @@ export const BarCopySheet: React.FC<BarCopySheetProps> = ({
 
   const handleRepeatAfter = () => {
     repeatBarRangeImmediately(safeStart, safeEnd, target);
+    onApplied?.(safeEnd + 1);
     onClose();
   };
 
   const handlePaste = () => {
     if (!barClipboard) return;
     pasteBarClipboard(destBar, pasteTarget);
+    onApplied?.(destBar);
     onClose();
   };
 
