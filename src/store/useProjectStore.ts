@@ -14,6 +14,20 @@ import {
   type TrackSettings,
 } from '../types/music';
 import { createDemoProject, db } from './db';
+import {
+  deleteProjectOnServer,
+  fetchDriveSyncStatus,
+  fetchServerProjects,
+  pushProjectToServer,
+  triggerDriveSyncNow,
+  type DriveSyncStatus,
+} from './syncService';
+import {
+  applyBarsPaste,
+  extractBarsSlice,
+  type BarClipboard,
+  type CopyTarget,
+} from '../theory/barCopy';
 
 export type EditorTool = 'pan' | 'pencil' | 'select' | 'eraser';
 export type PlayScope = 'section' | 'all';
@@ -31,7 +45,12 @@ export const SECTION_PRESETS: { type: SectionType; name: string; color: string; 
 ];
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleSave(project: SongProject) {
+let serverSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleSave(
+  project: SongProject,
+  onDriveStatus?: (status: DriveSyncStatus) => void
+) {
   if (saveTimer) clearTimeout(saveTimer);
   const snapshot = structuredClone(project);
   saveTimer = setTimeout(() => {
@@ -39,6 +58,20 @@ function scheduleSave(project: SongProject) {
       console.error('Failed to auto-save project:', err);
     });
   }, 200);
+
+  // Sync to local Ubuntu server -> auto-backups to Google Drive via rclone
+  if (serverSyncTimer) clearTimeout(serverSyncTimer);
+  serverSyncTimer = setTimeout(async () => {
+    const status = await pushProjectToServer(snapshot);
+    if (status && onDriveStatus) {
+      onDriveStatus(status);
+      // Poll once after server's 8s debounce window to refresh "synced" timestamp
+      window.setTimeout(async () => {
+        const updated = await fetchDriveSyncStatus();
+        if (updated) onDriveStatus(updated);
+      }, 10500);
+    }
+  }, 600);
 }
 
 function makeId(prefix: string): string {
@@ -70,8 +103,15 @@ interface ProjectStoreState {
   isPlaying: boolean;
   playheadTick: number; // ticks within activeSection
 
+  // Cloud & Google Drive backup status
+  driveSync: DriveSyncStatus;
+
+  // Bar range clipboard (chords / melody / both)
+  barClipboard: BarClipboard | null;
+
   // Lifecycle
   init: () => Promise<void>;
+  syncNowWithDrive: () => Promise<boolean>;
   openProject: (id: string) => void;
   closeProject: () => void;
   createProject: (params: {
@@ -128,6 +168,11 @@ interface ProjectStoreState {
   setSelectedNotesVelocity: (velocity: number) => void;
   setSelectedNotesDuration: (durationTick: number) => void;
 
+  // Bar copy & paste actions (chords / melody / both)
+  copyBarRange: (startBar: number, endBar: number, target: CopyTarget) => BarClipboard | null;
+  pasteBarClipboard: (destStartBar: number, pasteTarget?: CopyTarget) => void;
+  repeatBarRangeImmediately: (startBar: number, endBar: number, target: CopyTarget) => void;
+
   // Editor UI actions
   setTool: (tool: EditorTool) => void;
   setGridTicks: (grid: GridTicks) => void;
@@ -165,19 +210,81 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   metronomeEnabled: false,
   isPlaying: false,
   playheadTick: 0,
+  driveSync: {
+    online: false,
+    syncing: false,
+    lastDriveSyncAt: null,
+    lastDriveError: null,
+  },
+  barClipboard: null,
 
   init: async () => {
     if (get().initialized) return;
-    let projects = await db.projects.orderBy('updatedAt').reverse().toArray();
-    if (projects.length === 0) {
+    let localProjects = await db.projects.orderBy('updatedAt').reverse().toArray();
+    const serverRes = await fetchServerProjects();
+
+    if (serverRes) {
+      // Bidirectional merge by updatedAt (latest wins)
+      const mergedMap = new Map<string, SongProject>();
+      for (const lp of localProjects) mergedMap.set(lp.id, lp);
+
+      for (const sp of serverRes.projects) {
+        const local = mergedMap.get(sp.id);
+        if (!local || String(sp.updatedAt) > String(local.updatedAt)) {
+          mergedMap.set(sp.id, sp);
+          await db.projects.put(sp);
+        }
+      }
+
+      // Push any local-only or newer local projects up to server -> Google Drive
+      const serverMap = new Map(serverRes.projects.map((p) => [p.id, p]));
+      for (const p of mergedMap.values()) {
+        const sp = serverMap.get(p.id);
+        if (!sp || String(p.updatedAt) > String(sp.updatedAt)) {
+          pushProjectToServer(p);
+        }
+      }
+
+      localProjects = Array.from(mergedMap.values()).sort((a, b) =>
+        String(b.updatedAt).localeCompare(String(a.updatedAt))
+      );
+      set({ driveSync: serverRes.drive });
+    }
+
+    if (localProjects.length === 0) {
       const demo = createDemoProject();
       await db.projects.put(demo);
-      projects = [demo];
+      pushProjectToServer(demo);
+      localProjects = [demo];
     }
+
     set({
       initialized: true,
-      projects,
+      projects: localProjects,
     });
+  },
+
+  syncNowWithDrive: async () => {
+    set((s) => ({ driveSync: { ...s.driveSync, syncing: true, lastDriveError: null } }));
+    // Push all current local projects first so server has latest copies
+    const projects = get().projects;
+    for (const p of projects) {
+      await pushProjectToServer(p);
+    }
+    const res = await triggerDriveSyncNow();
+    if (!res) {
+      set((s) => ({
+        driveSync: {
+          ...s.driveSync,
+          online: false,
+          syncing: false,
+          lastDriveError: 'サーバーに接続できません（オフライン）',
+        },
+      }));
+      return false;
+    }
+    set({ driveSync: res.drive });
+    return res.ok;
   },
 
   openProject: (id) => {
@@ -249,6 +356,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       ],
     };
     await db.projects.put(project);
+    pushProjectToServer(project).then((st) => st && set({ driveSync: st }));
     set((s) => ({
       projects: [project, ...s.projects],
       currentProjectId: project.id,
@@ -273,11 +381,13 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       updatedAt: now,
     };
     await db.projects.put(copy);
+    pushProjectToServer(copy).then((st) => st && set({ driveSync: st }));
     set((s) => ({ projects: [copy, ...s.projects] }));
   },
 
   deleteProject: async (id) => {
     await db.projects.delete(id);
+    deleteProjectOnServer(id).then((st) => st && set({ driveSync: st }));
     set((s) => ({
       projects: s.projects.filter((p) => p.id !== id),
       currentProjectId: s.currentProjectId === id ? null : s.currentProjectId,
@@ -296,6 +406,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       updatedAt: now,
     };
     await db.projects.put(imported);
+    pushProjectToServer(imported).then((st) => st && set({ driveSync: st }));
     set((s) => ({ projects: [imported, ...s.projects] }));
     return imported;
   },
@@ -332,7 +443,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
 
     if (next === current) return;
 
-    scheduleSave(next);
+    scheduleSave(next, (driveSync) => set({ driveSync }));
 
     set((s) => ({
       projects: s.projects.map((p) => (p.id === next.id ? next : p)),
@@ -346,7 +457,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().getCurrentProject();
     if (!current || past.length === 0) return;
     const previous = past[past.length - 1];
-    scheduleSave(previous);
+    scheduleSave(previous, (driveSync) => set({ driveSync }));
     set((s) => ({
       projects: s.projects.map((p) => (p.id === previous.id ? previous : p)),
       past: s.past.slice(0, -1),
@@ -363,7 +474,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const current = get().getCurrentProject();
     if (!current || future.length === 0) return;
     const restored = future[0];
-    scheduleSave(restored);
+    scheduleSave(restored, (driveSync) => set({ driveSync }));
     set((s) => ({
       projects: s.projects.map((p) => (p.id === restored.id ? restored : p)),
       past: [...s.past, current].slice(-MAX_HISTORY),
@@ -702,6 +813,60 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       }
     });
     set({ lastNoteDuration: dur });
+  },
+
+  copyBarRange: (startBar, endBar, target) => {
+    const proj = get().getCurrentProject();
+    const sec = get().getActiveSection();
+    if (!proj || !sec) return null;
+    const clip = extractBarsSlice(sec, startBar, endBar, target, proj.timeSignature, proj.ppq);
+    set({ barClipboard: clip });
+    return clip;
+  },
+
+  pasteBarClipboard: (destStartBar, pasteTarget) => {
+    const clip = get().barClipboard;
+    const sec = get().getActiveSection();
+    if (!clip || !sec) return;
+    const effectiveTarget = pasteTarget ?? clip.target;
+    get().mutateCurrentProject((draft) => {
+      const idx = draft.sections.findIndex((s) => s.id === sec.id);
+      if (idx === -1) return;
+      draft.sections[idx] = applyBarsPaste(
+        draft.sections[idx],
+        clip,
+        destStartBar,
+        effectiveTarget,
+        draft.timeSignature,
+        makeId,
+        draft.ppq
+      );
+    });
+    set({ selectedNoteIds: [] });
+  },
+
+  repeatBarRangeImmediately: (startBar, endBar, target) => {
+    const proj = get().getCurrentProject();
+    const sec = get().getActiveSection();
+    if (!proj || !sec) return;
+    const clip = extractBarsSlice(sec, startBar, endBar, target, proj.timeSignature, proj.ppq);
+    const safeEnd = Math.max(1, Math.min(sec.bars, Math.max(startBar, endBar)));
+    const destStartBar = safeEnd + 1;
+    set({ barClipboard: clip });
+    get().mutateCurrentProject((draft) => {
+      const idx = draft.sections.findIndex((s) => s.id === sec.id);
+      if (idx === -1) return;
+      draft.sections[idx] = applyBarsPaste(
+        draft.sections[idx],
+        clip,
+        destStartBar,
+        target,
+        draft.timeSignature,
+        makeId,
+        draft.ppq
+      );
+    });
+    set({ selectedNoteIds: [] });
   },
 
   setTool: (tool) => set({ tool }),

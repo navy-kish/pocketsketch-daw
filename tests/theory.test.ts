@@ -8,9 +8,10 @@ import {
 } from '../src/theory/scales';
 import { getBorrowedChordGroups } from '../src/theory/borrowed';
 import { classifyChordFunction, getNextChordSuggestions } from '../src/theory/progression';
+import { applyBarsPaste, extractBarsSlice } from '../src/theory/barCopy';
 import { buildChordVoicing, expandChordsToNotes } from '../src/theory/voicing';
 import { buildMeasureNotations, midiToSpelling } from '../src/theory/notation';
-import { PPQ, type ChordEvent, type MelodyNote } from '../src/types/music';
+import { PPQ, type ChordEvent, type MelodyNote, type Section } from '../src/types/music';
 
 describe('Music Theory Engine', () => {
   it('generates valid diatonic chords for all 11 scales', () => {
@@ -207,5 +208,77 @@ describe('Music Theory Engine', () => {
       const total = voice.reduce((s, tok) => s + tok.durationTicks, 0);
       expect(total).toBe(PPQ * 4);
     }
+  });
+
+  it('copies and pastes bar ranges independently with both / chords-only / melody-only filtering', () => {
+    const bar = PPQ * 4;
+    const sec: Section = {
+      id: 'sec1',
+      name: 'Aメロ',
+      type: 'verse',
+      color: '#38bdf8',
+      bars: 2,
+      keyOverride: null,
+      chords: [
+        {
+          id: 'ch_orig_1',
+          startTick: 0,
+          durationTick: bar,
+          root: 'C',
+          quality: 'maj7',
+          bass: null,
+          tensions: [],
+          isBorrowed: false,
+          borrowCategory: null,
+          borrowLabel: null,
+        },
+        {
+          id: 'ch_orig_2',
+          startTick: bar,
+          durationTick: bar,
+          root: 'G',
+          quality: '7',
+          bass: null,
+          tensions: [],
+          isBorrowed: false,
+          borrowCategory: null,
+          borrowLabel: null,
+        },
+      ],
+      melodyNotes: [
+        { id: 'mn_orig_1', midi: 72, startTick: 0, durationTick: PPQ, velocity: 96 },
+        { id: 'mn_orig_2', midi: 74, startTick: bar, durationTick: PPQ, velocity: 96 },
+      ],
+    };
+    const ts = { numerator: 4 as const, denominator: 4 as const };
+    let seq = 0;
+    const idGen = (prefix: string) => `${prefix}_new_${++seq}`;
+
+    // 1. Copy both bars 1..2 and paste at bar 3 -> auto-expands to 4 bars with independent IDs
+    const clipBoth = extractBarsSlice(sec, 1, 2, 'both', ts, PPQ);
+    expect(clipBoth.barsCount).toBe(2);
+    expect(clipBoth.chords).toHaveLength(2);
+    expect(clipBoth.melodyNotes).toHaveLength(2);
+
+    const repeated = applyBarsPaste(sec, clipBoth, 3, 'both', ts, idGen, PPQ);
+    expect(repeated.bars).toBe(4);
+    expect(repeated.chords).toHaveLength(4);
+    expect(repeated.melodyNotes).toHaveLength(4);
+    // Pasted IDs are independent of originals
+    expect(repeated.chords[2].id).not.toBe('ch_orig_1');
+    expect(repeated.melodyNotes[2].id).not.toBe('mn_orig_1');
+
+    // 2. Paste chords-only into bar 2 -> keeps bar 2 melody intact
+    const clipChordOnly = extractBarsSlice(sec, 1, 1, 'chords', ts, PPQ);
+    const chordsOnlyResult = applyBarsPaste(sec, clipChordOnly, 2, 'chords', ts, idGen, PPQ);
+    expect(chordsOnlyResult.chords[1].root).toBe('C');
+    expect(chordsOnlyResult.melodyNotes).toHaveLength(2);
+    expect(chordsOnlyResult.melodyNotes[1].midi).toBe(74); // untouched!
+
+    // 3. Paste melody-only into bar 2 -> keeps bar 2 chord intact
+    const clipMelodyOnly = extractBarsSlice(sec, 1, 1, 'melody', ts, PPQ);
+    const melodyOnlyResult = applyBarsPaste(sec, clipMelodyOnly, 2, 'melody', ts, idGen, PPQ);
+    expect(melodyOnlyResult.chords[1].root).toBe('G'); // untouched!
+    expect(melodyOnlyResult.melodyNotes[1].midi).toBe(72); // replaced with bar 1's C5
   });
 });

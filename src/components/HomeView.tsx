@@ -1,14 +1,16 @@
 import React, { useRef, useState } from 'react';
 import {
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   Music2,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   ChevronRight,
   Clock,
-  Sparkles,
 } from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
 import {
@@ -28,8 +30,16 @@ const TIME_SIGS: { label: string; value: TimeSignatureSpec }[] = [
 ];
 
 export const HomeView: React.FC = () => {
-  const { projects, openProject, createProject, duplicateProject, deleteProject, importProjectJson } =
-    useProjectStore();
+  const {
+    projects,
+    driveSync,
+    openProject,
+    createProject,
+    duplicateProject,
+    deleteProject,
+    importProjectJson,
+    syncNowWithDrive,
+  } = useProjectStore();
   const [showNewModal, setShowNewModal] = useState(false);
   const [title, setTitle] = useState('');
   const [root, setRoot] = useState<RootNote>('C');
@@ -126,14 +136,46 @@ export const HomeView: React.FC = () => {
       {/* Project List */}
       <main className="flex-1 overflow-y-auto px-4 py-4">
         <div className="mx-auto max-w-2xl space-y-3">
-          <div className="flex items-center justify-between px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               スケッチ一覧 ({projects.length})
             </h2>
-            <span className="flex items-center gap-1 text-[11px] text-emerald-400">
-              <Sparkles className="h-3 w-3" /> オフライン自動保存
-            </span>
+            <div className="flex items-center gap-2">
+              {driveSync.online ? (
+                <span className="flex items-center gap-1 text-[11px] text-emerald-400">
+                  <Cloud className="h-3.5 w-3.5" />
+                  {driveSync.syncing
+                    ? 'Googleドライブへ保存中...'
+                    : driveSync.lastDriveSyncAt
+                      ? `Googleドライブ保存済 (${new Date(driveSync.lastDriveSyncAt).toLocaleTimeString('ja-JP', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })})`
+                      : 'Googleドライブ自動保存 ON'}
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 text-[11px] text-amber-300">
+                  <CloudOff className="h-3.5 w-3.5" /> オフライン（端末自動保存）
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={driveSync.syncing}
+                onClick={() => syncNowWithDrive()}
+                className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-sky-300 active:scale-95 disabled:opacity-50"
+                title="今すぐGoogleドライブへ同期"
+              >
+                <RefreshCw className={`h-3 w-3 ${driveSync.syncing ? 'animate-spin' : ''}`} />
+                同期
+              </button>
+            </div>
           </div>
+
+          {driveSync.lastDriveError && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-[11px] text-amber-200">
+              Googleドライブ同期エラー: {driveSync.lastDriveError}
+            </div>
+          )}
 
           {projects.map((proj) => {
             const totalBars = proj.sections.reduce((sum, s) => sum + s.bars, 0);

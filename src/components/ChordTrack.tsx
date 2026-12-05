@@ -21,6 +21,7 @@ interface ChordTrackProps {
   playheadTick: number;
   onSelectSlot: (startTick: number, existingChord?: ChordEvent) => void;
   onSeekPlayhead: (tick: number, commit?: boolean) => void;
+  onOpenBarCopy?: () => void;
 }
 
 type ActiveChordEdit = {
@@ -83,6 +84,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   playheadTick,
   onSelectSlot,
   onSeekPlayhead,
+  onOpenBarCopy,
 }) => {
   const voicingMode = useProjectStore(
     (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
@@ -429,9 +431,15 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
         <div className="flex h-8 items-center justify-center border-b border-slate-700/80 text-[10px] font-semibold text-amber-300/90">
           {playheadBar}.{playheadBeat}
         </div>
-        <div className="flex h-12 items-center justify-center px-1 text-[10px] font-semibold text-sky-300">
+        <button
+          type="button"
+          onClick={() => onOpenBarCopy?.()}
+          className="flex h-12 flex-col items-center justify-center px-1 text-[10px] font-semibold text-sky-300 active:bg-slate-800"
+          title="タップして小節コピー・貼り付けを開く"
+        >
           <span>コード</span>
-        </div>
+          <span className="text-[8px] font-normal text-slate-400">コピー</span>
+        </button>
       </div>
 
       {/* Right Timeline Stack */}

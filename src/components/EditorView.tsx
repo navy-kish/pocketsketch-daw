@@ -3,6 +3,7 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CopyPlus,
   Download,
   Eraser,
@@ -32,6 +33,7 @@ import { ScoreView, type ScoreSizeMode } from './ScoreView';
 import { PianoRoll } from './PianoRoll';
 import { BottomPlayheadBar } from './BottomPlayheadBar';
 import { ChordPickerSheet } from './ChordPickerSheet';
+import { BarCopySheet } from './BarCopySheet';
 import { MidiExportModal } from './MidiExportModal';
 import { SettingsModal } from './SettingsModal';
 import { VirtualKeyboard } from './VirtualKeyboard';
@@ -72,6 +74,7 @@ export const EditorView: React.FC = () => {
     metronomeEnabled,
     isPlaying,
     playheadTick,
+    barClipboard,
     closeProject,
     undo,
     redo,
@@ -97,6 +100,7 @@ export const EditorView: React.FC = () => {
   const [scrollLeft, setScrollLeft] = useState(0);
   const [scoreSize, setScoreSize] = useState<ScoreSizeMode>('standard');
   const [showKeyboard, setShowKeyboard] = useState(false);
+  const [showBarCopySheet, setShowBarCopySheet] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [chordPickerTarget, setChordPickerTarget] = useState<{
@@ -326,6 +330,18 @@ export const EditorView: React.FC = () => {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
+            onClick={() => setShowBarCopySheet(true)}
+            className="relative flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs font-medium text-slate-200 active:scale-95"
+            title="小節コピー・貼り付け（コード／メロディ選択）"
+          >
+            <Copy className="h-3.5 w-3.5 text-sky-300" />
+            <span>小節</span>
+            {barClipboard && (
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowSettingsModal(true)}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 active:scale-95 sm:w-auto sm:gap-1 sm:px-2.5"
             title="曲設定・音源ミキサー"
@@ -360,6 +376,7 @@ export const EditorView: React.FC = () => {
           setChordPickerTarget({ startTick, existingChord })
         }
         onSeekPlayhead={handleSeekPlayhead}
+        onOpenBarCopy={() => setShowBarCopySheet(true)}
       />
 
       {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View */}
@@ -758,6 +775,13 @@ export const EditorView: React.FC = () => {
         />
       )}
 
+      {showBarCopySheet && (
+        <BarCopySheet
+          section={activeSection}
+          timeSignature={project.timeSignature}
+          onClose={() => setShowBarCopySheet(false)}
+        />
+      )}
       {showExportModal && <MidiExportModal onClose={() => setShowExportModal(false)} />}
       {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} />}
     </div>

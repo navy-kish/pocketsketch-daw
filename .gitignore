@@ -1,5 +1,6 @@
 node_modules/
 dist/
+saved_projects/
 .DS_Store
 *.log
 .env
