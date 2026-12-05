@@ -101,7 +101,7 @@ export const BottomPlayheadBar: React.FC<BottomPlayheadBarProps> = ({
         type="button"
         onClick={onJumpScrollToPlayhead}
         style={{ width: leftGutterWidth }}
-        className="flex h-8 shrink-0 flex-col items-center justify-center border-r border-slate-700 bg-slate-900 text-[10px] font-bold text-amber-300 active:bg-slate-800"
+        className="flex h-9 shrink-0 flex-col items-center justify-center border-r border-slate-700 bg-slate-900 text-[11px] font-bold text-amber-300 active:bg-slate-800"
         title="タップで再生位置へスクロール移動"
       >
         <span>{playheadBar}.{playheadBeat}</span>
@@ -115,7 +115,7 @@ export const BottomPlayheadBar: React.FC<BottomPlayheadBarProps> = ({
         onPointerUp={finishScrub}
         onPointerCancel={finishScrub}
         style={{ touchAction: 'none' }}
-        className="relative h-8 flex-1 cursor-ew-resize overflow-hidden bg-slate-950/95 select-none"
+        className="relative h-9 flex-1 cursor-ew-resize overflow-hidden bg-slate-950/95 select-none"
         title="左右にドラッグして再生位置を移動"
       >
         <div

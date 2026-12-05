@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { GripVertical, Plus, Sparkles } from 'lucide-react';
+import { GripVertical, Plus, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import {
   PPQ,
   formatChordSymbol,
@@ -21,7 +21,8 @@ interface ChordTrackProps {
   playheadTick: number;
   onSelectSlot: (startTick: number, existingChord?: ChordEvent) => void;
   onSeekPlayhead: (tick: number, commit?: boolean) => void;
-  onOpenBarCopy?: () => void;
+  isMuted: boolean;
+  onToggleMute: () => void;
 }
 
 type ActiveChordEdit = {
@@ -84,7 +85,8 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
   playheadTick,
   onSelectSlot,
   onSeekPlayhead,
-  onOpenBarCopy,
+  isMuted,
+  onToggleMute,
 }) => {
   const voicingMode = useProjectStore(
     (s) => s.getCurrentProject()?.tracks.chord.voicingMode ?? 'auto_voice_leading'
@@ -423,28 +425,32 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
 
   return (
     <div className="flex border-b border-slate-800 bg-slate-900/95">
-      {/* Left Label Column */}
+      {/* Left Label Column (Slim bar counter + 1-tap Chord Mute) */}
       <div
         style={{ width: leftGutterWidth }}
         className="flex shrink-0 flex-col border-r border-slate-800 bg-slate-900"
       >
-        <div className="flex h-8 items-center justify-center border-b border-slate-700/80 text-[10px] font-semibold text-amber-300/90">
+        <div className="flex h-5 items-center justify-center border-b border-slate-800/80 text-[10px] font-semibold text-amber-300/90">
           {playheadBar}.{playheadBeat}
         </div>
         <button
           type="button"
-          onClick={() => onOpenBarCopy?.()}
-          className="flex h-12 flex-col items-center justify-center px-1 text-[10px] font-semibold text-sky-300 active:bg-slate-800"
-          title="タップして小節コピー・貼り付けを開く"
+          onClick={onToggleMute}
+          className={`flex h-12 flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold transition active:scale-95 ${
+            isMuted
+              ? 'bg-rose-500/25 text-rose-300'
+              : 'bg-slate-900 text-sky-300 hover:bg-slate-800'
+          }`}
+          title={isMuted ? 'コードミュート解除' : 'コードをミュート'}
         >
-          <span>コード</span>
-          <span className="text-[8px] font-normal text-slate-400">コピー</span>
+          {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          <span className="leading-none">{isMuted ? '消音' : 'コード'}</span>
         </button>
       </div>
 
       {/* Right Timeline Stack */}
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Row A: Draggable Playhead Ruler */}
+        {/* Row A: Slim Top Bar Ruler (saves vertical space; main scrub handle is at bottom thumb bar) */}
         <div
           ref={rulerViewportRef}
           onPointerDown={handleRulerPointerDown}
@@ -452,7 +458,7 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
           onPointerUp={finishScrub}
           onPointerCancel={finishScrub}
           style={{ touchAction: 'none' }}
-          className="relative h-8 cursor-ew-resize overflow-hidden border-b border-slate-700/80 bg-slate-950/90 select-none"
+          className="relative h-5 cursor-ew-resize overflow-hidden border-b border-slate-800 bg-slate-950/90 select-none"
           title="左右にドラッグして再生位置を移動"
         >
           <div
@@ -469,52 +475,34 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
                 <div
                   key={barIdx}
                   style={{ left, width }}
-                  className="pointer-events-none absolute top-0 flex h-full items-start border-l border-slate-700 pl-1.5 pt-1 text-[11px] font-bold text-slate-400"
+                  className="pointer-events-none absolute top-0 flex h-full items-center border-l border-slate-700 pl-1.5 text-[10px] font-bold text-slate-400"
                 >
                   <span>{barIdx + 1}</span>
                   {Array.from({ length: Math.max(0, Math.floor(beatsPerBar) - 1) }).map((__, b) => (
                     <span
                       key={b}
                       style={{ left: (b + 1) * pxPerQuarter }}
-                      className="absolute bottom-0 h-2 w-px bg-slate-700/70"
+                      className="absolute bottom-0 h-1.5 w-px bg-slate-700/70"
                     />
                   ))}
                 </div>
               );
             })}
 
-            {/* Playhead Handle */}
+            {/* Compact top playhead pointer */}
             <div
               style={{ transform: `translateX(${playheadX}px)` }}
               className="pointer-events-none absolute inset-y-0 left-0 z-20"
             >
-              <div
-                className={`relative -ml-3 flex flex-col items-center transition-transform ${
-                  isScrubbing ? 'scale-110' : ''
-                }`}
-              >
-                <svg
-                  width="24"
-                  height="22"
-                  viewBox="0 0 24 22"
-                  className="drop-shadow-[0_2px_6px_rgba(251,191,36,0.65)]"
-                >
-                  <path
-                    d="M3 2 H21 Q22 2 22 4 V12 L12 21 L2 12 V4 Q2 2 3 2 Z"
-                    fill={isScrubbing ? '#fde047' : '#fbbf24'}
-                    stroke="#0f172a"
-                    strokeWidth="1.5"
-                  />
-                  <line x1="9" y1="6" x2="9" y2="11" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
-                  <line x1="12" y1="6" x2="12" y2="11" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
-                  <line x1="15" y1="6" x2="15" y2="11" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
+              <div className="-ml-1.5 flex h-full flex-col items-center">
+                <svg width="12" height="10" viewBox="0 0 12 10">
+                  <path d="M1 1 H11 L6 9 Z" fill={isScrubbing ? '#fde047' : '#fbbf24'} />
                 </svg>
-                <div className="h-3 w-0.5 bg-amber-400" />
+                <div className="flex-1 w-0.5 bg-amber-400" />
               </div>
-
               {isScrubbing && (
-                <div className="absolute top-1 left-4 whitespace-nowrap rounded-md bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
-                  {playheadBar}小節 {playheadBeat}拍
+                <div className="absolute top-0.5 left-2.5 whitespace-nowrap rounded bg-amber-400 px-1 text-[9px] font-extrabold text-slate-950 shadow">
+                  {playheadBar}.{playheadBeat}
                 </div>
               )}
             </div>
@@ -527,7 +515,9 @@ export const ChordTrack: React.FC<ChordTrackProps> = ({
           onTouchStart={handleChordTouchStart}
           onTouchMove={handleChordTouchMove}
           onTouchEnd={handleChordTouchEnd}
-          className="relative h-12 overflow-hidden bg-slate-900/75 touch-pan-y"
+          className={`relative h-12 overflow-hidden bg-slate-900/75 transition-opacity touch-pan-y ${
+            isMuted ? 'opacity-45' : 'opacity-100'
+          }`}
         >
           <div
             onClick={handleLaneClick}

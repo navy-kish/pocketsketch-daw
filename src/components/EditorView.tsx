@@ -19,9 +19,14 @@ import {
   Repeat,
   SkipBack,
   Sliders,
+  SlidersHorizontal,
   Square,
   Trash2,
   Undo2,
+  Volume2,
+  VolumeX,
+  Wrench,
+  X,
 } from 'lucide-react';
 import { useProjectStore } from '../store/useProjectStore';
 import { audioEngine } from '../audio/audioEngine';
@@ -78,6 +83,7 @@ export const EditorView: React.FC = () => {
     closeProject,
     undo,
     redo,
+    updateTrackSettings,
     setTool,
     setGridTicks,
     setScaleSnap,
@@ -99,6 +105,7 @@ export const EditorView: React.FC = () => {
   const [pxPerQuarter, setPxPerQuarter] = useState(58);
   const [scrollLeft, setScrollLeft] = useState(0);
   const [scoreSize, setScoreSize] = useState<ScoreSizeMode>('standard');
+  const [activePanel, setActivePanel] = useState<'none' | 'tools' | 'playback'>('none');
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [showBarCopySheet, setShowBarCopySheet] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -156,6 +163,20 @@ export const EditorView: React.FC = () => {
 
   const ticksPerBar = getTicksPerBar(project.timeSignature, PPQ);
   const totalSectionTicks = activeSection.bars * ticksPerBar;
+  const isChordMuted = project.tracks.chord.muted;
+  const isMelodyMuted = project.tracks.melody.muted;
+
+  const toggleChordMute = () => {
+    updateTrackSettings((t) => {
+      t.chord.muted = !t.chord.muted;
+    });
+  };
+
+  const toggleMelodyMute = () => {
+    updateTrackSettings((t) => {
+      t.melody.muted = !t.melody.muted;
+    });
+  };
 
   const startPlaybackFrom = async (startTick: number) => {
     const st = useProjectStore.getState();
@@ -228,13 +249,11 @@ export const EditorView: React.FC = () => {
     }
   };
 
-  // Step playhead backward / forward by 1 bar and keep it in view
   const handleStepBar = (deltaBars: -1 | 1) => {
     const cur = useProjectStore.getState().playheadTick;
     const currentBarStart = Math.floor(cur / ticksPerBar) * ticksPerBar;
     let targetTick: number;
     if (deltaBars < 0 && cur > currentBarStart + PPQ * 0.25) {
-      // If mid-bar, snap cleanly to start of current bar first; otherwise previous bar
       targetTick = currentBarStart;
     } else {
       targetTick = Math.max(
@@ -246,7 +265,6 @@ export const EditorView: React.FC = () => {
     const wasPlaying = useProjectStore.getState().isPlaying;
     setPlayheadTick(targetTick);
 
-    // Scroll timeline to bring target bar nicely into view
     const targetX = (targetTick / PPQ) * pxPerQuarter;
     setScrollLeft(Math.max(0, targetX - 16));
 
@@ -255,7 +273,6 @@ export const EditorView: React.FC = () => {
     }
   };
 
-  // Scroll -> Playhead sync mode handler
   const handleScrollLeftChange = (nextScrollLeft: number, isUserScroll = false) => {
     const clampedScroll = Math.max(0, nextScrollLeft);
     setScrollLeft(clampedScroll);
@@ -263,7 +280,6 @@ export const EditorView: React.FC = () => {
     const st = useProjectStore.getState();
     if (isUserScroll && st.scrollMovesPlayhead && !st.isPlaying) {
       const rawTick = (clampedScroll / pxPerQuarter) * PPQ;
-      // Snap to nearest beat/half-bar at left edge of viewport
       const snapped = Math.max(
         0,
         Math.min(Math.max(0, totalSectionTicks - PPQ), Math.round(rawTick / PPQ) * PPQ)
@@ -290,19 +306,25 @@ export const EditorView: React.FC = () => {
       ? Math.round(selectedNotes.reduce((s, n) => s + n.velocity, 0) / selectedNotes.length)
       : 96;
   const firstSelectedDur = selectedNotes[0]?.durationTick;
+  const currentGridLabel = GRID_OPTIONS.find((g) => g.value === gridTicks)?.label ?? '1/8';
+
+  const hasSpecialToolActive =
+    tool === 'select' || tool === 'eraser' || scaleFold || showKeyboard;
+  const hasPlaybackNotice =
+    isChordMuted || isMelodyMuted || metronomeEnabled || scrollMovesPlayhead || playScope === 'all';
 
   return (
-    <div className="flex h-full flex-col bg-slate-950 text-slate-100 safe-top safe-bottom">
-      {/* Row 1: Ultra-Slim Top Header */}
+    <div className="relative flex h-full flex-col bg-slate-950 text-slate-100 safe-top safe-bottom">
+      {/* Row 1: Clean Top Header */}
       <header className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={handleBack}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-200 active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-slate-200 active:scale-95"
             title="プロジェクト一覧へ戻る"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-5 w-5" />
           </button>
           <button
             type="button"
@@ -331,28 +353,25 @@ export const EditorView: React.FC = () => {
           <button
             type="button"
             onClick={() => setShowBarCopySheet(true)}
-            className="relative flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 text-xs font-medium text-slate-200 active:scale-95"
-            title="小節コピー・貼り付け（コード／メロディ選択）"
+            className="relative flex h-9 items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
+            title="小節コピー・貼り付け"
           >
             <Copy className="h-3.5 w-3.5 text-sky-300" />
             <span>小節</span>
-            {barClipboard && (
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-            )}
+            {barClipboard && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
           </button>
           <button
             type="button"
             onClick={() => setShowSettingsModal(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 active:scale-95 sm:w-auto sm:gap-1 sm:px-2.5"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-200 active:scale-95"
             title="曲設定・音源ミキサー"
           >
-            <Sliders className="h-3.5 w-3.5" />
-            <span className="hidden text-xs font-medium sm:inline">音源/設定</span>
+            <Sliders className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={() => setShowExportModal(true)}
-            className="flex h-8 items-center gap-1 rounded-lg bg-sky-500 px-2.5 text-xs font-bold text-slate-950 shadow shadow-sky-500/20 active:scale-95"
+            className="flex h-9 items-center gap-1 rounded-xl bg-sky-500 px-3 text-xs font-bold text-slate-950 shadow shadow-sky-500/20 active:scale-95"
           >
             <Download className="h-3.5 w-3.5" />
             <span>MIDI</span>
@@ -363,7 +382,7 @@ export const EditorView: React.FC = () => {
       {/* Row 2: Section Bar */}
       <SectionBar />
 
-      {/* Row 3: Upper Bar Ruler + 0.5-bar Chord Track */}
+      {/* Row 3: Slim Bar Ruler + 1/8-Bar Chord Track (with 1-tap Chord Mute) */}
       <ChordTrack
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -376,10 +395,11 @@ export const EditorView: React.FC = () => {
           setChordPickerTarget({ startTick, existingChord })
         }
         onSeekPlayhead={handleSeekPlayhead}
-        onOpenBarCopy={() => setShowBarCopySheet(true)}
+        isMuted={isChordMuted}
+        onToggleMute={toggleChordMute}
       />
 
-      {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View */}
+      {/* Row 4: Real-Time Synchronized VexFlow Sheet Music View (with 1-tap Melody Mute) */}
       <ScoreView
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -391,9 +411,11 @@ export const EditorView: React.FC = () => {
         playheadTick={playheadTick}
         sizeMode={scoreSize}
         onChangeSizeMode={setScoreSize}
+        isMelodyMuted={isMelodyMuted}
+        onToggleMelodyMute={toggleMelodyMute}
       />
 
-      {/* Row 5: Scale-Guided & Foldable Piano Roll */}
+      {/* Row 5: Maximized Piano Roll */}
       <PianoRoll
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -405,9 +427,10 @@ export const EditorView: React.FC = () => {
         onScrollLeftChange={handleScrollLeftChange}
         playheadTick={playheadTick}
         isPlaying={isPlaying}
+        isMuted={isMelodyMuted}
       />
 
-      {/* Row 6: Bottom Playhead Scrub Bar (Right in Thumb Reach!) */}
+      {/* Row 6: Bottom Playhead Scrub Bar */}
       <BottomPlayheadBar
         section={activeSection}
         timeSignature={project.timeSignature}
@@ -420,18 +443,17 @@ export const EditorView: React.FC = () => {
         onJumpScrollToPlayhead={handleJumpScrollToPlayhead}
       />
 
-      {/* Contextual Selection Quick Bar */}
-      {selectedNotes.length > 0 && (
-        <div className="space-y-1.5 border-t border-emerald-500/35 bg-emerald-950/60 px-2.5 py-2 text-[11px] backdrop-blur">
+      {/* Contextual Selection Quick Bar (only visible when notes selected) */}
+      {selectedNotes.length > 0 && activePanel === 'none' && (
+        <div className="space-y-1.5 border-t border-emerald-500/35 bg-emerald-950/65 px-2.5 py-2 text-xs backdrop-blur">
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
-              <span className="mr-0.5 font-bold text-emerald-300">長さ:</span>
               {QUICK_DURATIONS.map((d) => (
                 <button
                   key={d.label}
                   type="button"
                   onClick={() => setSelectedNotesDuration(d.ticks)}
-                  className={`rounded-md px-2 py-1 font-semibold active:scale-95 ${
+                  className={`h-9 rounded-lg px-2.5 text-xs font-bold active:scale-95 ${
                     firstSelectedDur === d.ticks
                       ? 'bg-emerald-400 text-slate-950'
                       : 'bg-slate-800 text-slate-200'
@@ -444,9 +466,9 @@ export const EditorView: React.FC = () => {
             <button
               type="button"
               onClick={() => deleteNotes(selectedNoteIds)}
-              className="flex items-center gap-1 rounded-md bg-rose-600/85 px-2.5 py-1 font-semibold text-white active:scale-95"
+              className="flex h-9 items-center gap-1 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white active:scale-95"
             >
-              <Trash2 className="h-3 w-3" /> 削除
+              <Trash2 className="h-3.5 w-3.5" /> 削除
             </button>
           </div>
 
@@ -455,35 +477,34 @@ export const EditorView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => transposeSelectedNotes(12)}
-                className="rounded-md bg-slate-800 px-2 py-1 font-semibold text-slate-200 active:scale-95"
+                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
               >
                 +1Oct
               </button>
               <button
                 type="button"
                 onClick={() => transposeSelectedNotes(-12)}
-                className="rounded-md bg-slate-800 px-2 py-1 font-semibold text-slate-200 active:scale-95"
+                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
               >
                 -1Oct
               </button>
               <button
                 type="button"
                 onClick={() => duplicateSelectedNotesWithOffset(0, 4)}
-                className="flex items-center gap-0.5 rounded-md bg-slate-800 px-2 py-1 font-semibold text-sky-300 active:scale-95"
-                title="長3度上にハモリを複製"
+                className="flex h-8 items-center gap-1 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-sky-300 active:scale-95"
               >
-                <CopyPlus className="h-3 w-3" /> +3度
+                <CopyPlus className="h-3.5 w-3.5" /> +3度
               </button>
               <button
                 type="button"
                 onClick={() => duplicateSelectedNotesWithOffset(480, 0)}
-                className="rounded-md bg-slate-800 px-2 py-1 font-semibold text-slate-200 active:scale-95"
+                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
               >
                 複製
               </button>
             </div>
-            <label className="flex items-center gap-1 text-slate-300">
-              <span>強:{avgSelectedVelocity}</span>
+            <label className="flex items-center gap-1.5 text-slate-300">
+              <span className="text-[11px]">強:{avgSelectedVelocity}</span>
               <input
                 type="range"
                 min={20}
@@ -500,265 +521,391 @@ export const EditorView: React.FC = () => {
       {/* Optional Collapsible Virtual Keyboard */}
       {showKeyboard && <VirtualKeyboard effectiveKey={effectiveKey} />}
 
-      {/* Bottom 2-Row Thumb Dock (Right-Hand Thumb Optimized!) */}
-      <footer className="border-t border-slate-800 bg-slate-900/95 px-2 pt-1.5 pb-2 shadow-[0_-6px_20px_rgba(0,0,0,0.4)]">
-        {/* Dock Row 1: Editing Tools & Scale Controls */}
-        <div className="flex items-center justify-between gap-1 pb-1.5">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setTool('pan')}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-semibold transition active:scale-95 ${
-                tool === 'pan'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-              title="移動・スクロール専用モード"
-            >
-              <Hand className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">移動</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTool('pencil')}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition active:scale-95 ${
-                tool === 'pencil'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-              title="タップで配置・スワイプでスクロール"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span>入力</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTool('select')}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 sm:w-auto sm:gap-1 sm:px-2 ${
-                tool === 'select'
-                  ? 'bg-emerald-400 text-slate-950'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-              title="範囲選択モード"
-            >
-              <MousePointer2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">選択</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTool('eraser')}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl text-xs font-semibold transition active:scale-95 ${
-                tool === 'eraser'
-                  ? 'bg-rose-500 text-white'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-              title="消しゴムモード"
-            >
-              <Eraser className="h-3.5 w-3.5" />
-            </button>
+      {/* Backdrop for floating dock panels */}
+      {activePanel !== 'none' && (
+        <div
+          onClick={() => setActivePanel('none')}
+          className="fixed inset-0 z-30 bg-black/45"
+        />
+      )}
+
+      {/* Bottom Tiered Thumb Dock: Only 5 Large (44px) Buttons per Row! */}
+      <footer className="relative z-40 border-t border-slate-800 bg-slate-900/95 px-2 pt-2 pb-2.5 shadow-[0_-6px_20px_rgba(0,0,0,0.45)]">
+        {/* Floating Overlay Panels anchored directly above the dock (zero layout shift!) */}
+        {activePanel !== 'none' && (
+          <div className="absolute right-0 bottom-full left-0 z-40 rounded-t-2xl border-t border-slate-700 bg-slate-900 px-3.5 pt-3 pb-3.5 shadow-[0_-12px_32px_rgba(0,0,0,0.75)]">
+            {activePanel === 'tools' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-200">編集ツール・スケール設定</span>
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('none')}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* All 4 Modes (large 44px buttons) */}
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: 'pan' as const, label: '移動', icon: Hand, activeCls: 'bg-amber-400 text-slate-950' },
+                    { id: 'pencil' as const, label: '入力', icon: Pencil, activeCls: 'bg-sky-500 text-slate-950' },
+                    { id: 'select' as const, label: '選択', icon: MousePointer2, activeCls: 'bg-emerald-400 text-slate-950' },
+                    { id: 'eraser' as const, label: '消す', icon: Eraser, activeCls: 'bg-rose-500 text-white' },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setTool(item.id);
+                          setActivePanel('none');
+                        }}
+                        className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                          tool === item.id ? item.activeCls : 'bg-slate-800 text-slate-200'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Grid Resolution */}
+                <div>
+                  <div className="mb-1.5 text-[11px] font-medium text-slate-400">グリッド分解能</div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {GRID_OPTIONS.map((g) => (
+                      <button
+                        key={g.label}
+                        type="button"
+                        onClick={() => setGridTicks(g.value)}
+                        className={`h-10 rounded-xl text-xs font-bold transition active:scale-95 ${
+                          gridTicks === g.value
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Scale & Utility Toggles */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScaleSnap(!scaleSnap)}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      scaleSnap
+                        ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/70'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Magnet className="h-4 w-4" />
+                    <span>スケール制限 {scaleSnap ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setScaleFold(!scaleFold)}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      scaleFold
+                        ? 'bg-fuchsia-500/30 text-fuchsia-200 ring-1 ring-fuchsia-400/70'
+                        : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    <ListFilter className="h-4 w-4" />
+                    <span>スケール絞込 {scaleFold ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowKeyboard((v) => !v);
+                      setActivePanel('none');
+                    }}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      showKeyboard
+                        ? 'bg-indigo-500 text-white'
+                        : 'bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <Keyboard className="h-4 w-4" />
+                    <span>試聴鍵盤 {showKeyboard ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePanel('none');
+                      setShowBarCopySheet(true);
+                    }}
+                    className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-800 text-xs font-bold text-amber-200 active:scale-95"
+                  >
+                    <Copy className="h-4 w-4" />
+                    <span>小節コピー・貼付</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {activePanel === 'playback' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-200">再生設定・ミュート</span>
+                  <button
+                    type="button"
+                    onClick={() => setActivePanel('none')}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-800"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {/* Big Track Mute Buttons */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleChordMute}
+                    className={`flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-bold transition active:scale-95 ${
+                      isChordMuted
+                        ? 'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400'
+                        : 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-500/40'
+                    }`}
+                  >
+                    {isChordMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                    <span>コード {isChordMuted ? 'ミュート中' : 'ON'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleMelodyMute}
+                    className={`flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-bold transition active:scale-95 ${
+                      isMelodyMuted
+                        ? 'bg-rose-500/30 text-rose-200 ring-1 ring-rose-400'
+                        : 'bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-500/40'
+                    }`}
+                  >
+                    {isMelodyMuted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+                    <span>メロディ {isMelodyMuted ? 'ミュート中' : 'ON'}</span>
+                  </button>
+                </div>
+
+                {/* Playback Options */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPlayScope(playScope === 'section' ? 'all' : 'section')}
+                    className={`flex h-11 items-center justify-center rounded-xl text-xs font-bold transition active:scale-95 ${
+                      playScope === 'all'
+                        ? 'bg-indigo-500/30 text-indigo-200 ring-1 ring-indigo-400/70'
+                        : 'bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    再生範囲: {playScope === 'all' ? '全曲通し' : 'この区間のみ'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLoopEnabled(!loopEnabled)}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      loopEnabled
+                        ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Repeat className="h-4 w-4" />
+                    <span>ループ {loopEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMetronomeEnabled(!metronomeEnabled)}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      metronomeEnabled
+                        ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/70'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Bell className="h-4 w-4" />
+                    <span>メトロノーム {metronomeEnabled ? 'ON' : 'OFF'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !scrollMovesPlayhead;
+                      setScrollMovesPlayhead(next);
+                      if (next && !isPlaying) {
+                        const rawTick = (scrollLeft / pxPerQuarter) * PPQ;
+                        const snapped = Math.max(
+                          0,
+                          Math.min(Math.max(0, totalSectionTicks - PPQ), Math.round(rawTick / PPQ) * PPQ)
+                        );
+                        setPlayheadTick(snapped);
+                      }
+                    }}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      scrollMovesPlayhead
+                        ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/70'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Link2 className="h-4 w-4" />
+                    <span>スクロール連動 {scrollMovesPlayhead ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+        )}
+        {/* Dock Row 1: Primary Editing & History (5 spacious 44px buttons) */}
+        <div className="flex items-center gap-1.5 pb-1.5">
+          <button
+            type="button"
+            onClick={() => setTool('pan')}
+            className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-xl text-xs font-bold transition active:scale-95 ${
+              tool === 'pan' ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-200'
+            }`}
+          >
+            <Hand className="h-4 w-4" />
+            <span>移動</span>
+          </button>
 
-          <div className="flex items-center gap-1">
-            <select
-              value={gridTicks}
-              onChange={(e) => setGridTicks(Number(e.target.value) as GridTicks)}
-              className="h-9 rounded-xl border border-slate-700 bg-slate-800 px-1.5 text-[11px] font-semibold text-slate-200"
-              title="グリッド分解能"
-            >
-              {GRID_OPTIONS.map((g) => (
-                <option key={g.label} value={g.value}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
+          <button
+            type="button"
+            onClick={() => setTool('pencil')}
+            className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-xl text-xs font-bold transition active:scale-95 ${
+              tool === 'pencil' ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-200'
+            }`}
+          >
+            <Pencil className="h-4 w-4" />
+            <span>入力</span>
+          </button>
 
-            {/* Scale Input Restriction (Snap) Toggle */}
-            <button
-              type="button"
-              onClick={() => setScaleSnap(!scaleSnap)}
-              className={`flex h-9 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
-                scaleSnap
-                  ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60'
-                  : 'bg-slate-800 text-slate-400'
-              }`}
-              title="スケール入力制限 ON/OFF（OFFで自由入力）"
-            >
-              <Magnet className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">制限</span>
-            </button>
+          <button
+            type="button"
+            disabled={past.length === 0}
+            onClick={undo}
+            className="flex h-11 flex-1 items-center justify-center gap-1 rounded-xl bg-slate-800 text-xs font-bold text-slate-100 active:scale-95 disabled:opacity-30"
+            title="元に戻す (Undo)"
+          >
+            <Undo2 className="h-4 w-4" />
+            <span>戻す</span>
+          </button>
 
-            {/* Scale Fold (Show Scale-Only Rows) Toggle */}
-            <button
-              type="button"
-              onClick={() => setScaleFold(!scaleFold)}
-              className={`flex h-9 items-center gap-0.5 rounded-xl px-2 text-[11px] font-semibold transition active:scale-95 ${
-                scaleFold
-                  ? 'bg-fuchsia-500/30 text-fuchsia-200 ring-1 ring-fuchsia-400/70'
-                  : 'bg-slate-800 text-slate-300'
-              }`}
-              title="スケール音のみ表示（Fold）切替"
-            >
-              <ListFilter className="h-3.5 w-3.5" />
-              <span>絞込</span>
-            </button>
+          <button
+            type="button"
+            disabled={future.length === 0}
+            onClick={redo}
+            className="flex h-11 flex-[0.85] items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30"
+            title="やり直す (Redo)"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setShowKeyboard((v) => !v)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition active:scale-95 ${
-                showKeyboard ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
-              }`}
-              title="試聴キーボード表示"
-            >
-              <Keyboard className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setActivePanel((p) => (p === 'tools' ? 'none' : 'tools'))}
+            className={`relative flex h-11 flex-[1.2] flex-col items-center justify-center rounded-xl text-[11px] font-bold transition active:scale-95 ${
+              activePanel === 'tools'
+                ? 'bg-sky-500 text-slate-950'
+                : hasSpecialToolActive
+                  ? 'bg-fuchsia-500/25 text-fuchsia-100 ring-1 ring-fuchsia-400/60'
+                  : 'bg-slate-800 text-slate-200'
+            }`}
+          >
+            <div className="flex items-center gap-1">
+              <Wrench className="h-3.5 w-3.5" />
+              <span>ツール</span>
+            </div>
+            <span className="text-[9px] font-medium opacity-80">
+              {tool === 'select'
+                ? '選択中'
+                : tool === 'eraser'
+                  ? '消去中'
+                  : `${currentGridLabel}${scaleFold ? '・絞' : ''}`}
+            </span>
+          </button>
         </div>
 
-        {/* Dock Row 2 (Bottom-most): Left Toggles + Right-Thumb Priority Controls */}
-        <div className="flex items-center justify-between gap-1 border-t border-slate-800/80 pt-1.5">
-          {/* Left: Playback Mode & Scroll-Sync Toggles */}
-          <div className="flex items-center gap-0.5 sm:gap-1">
-            <button
-              type="button"
-              onClick={() => setPlayScope(playScope === 'section' ? 'all' : 'section')}
-              className={`h-10 rounded-xl border px-1.5 text-[10px] font-semibold transition active:scale-95 sm:px-2 sm:text-[11px] ${
-                playScope === 'all'
-                  ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200'
-                  : 'border-slate-700 bg-slate-800 text-slate-300'
-              }`}
-              title="区間再生 / 全曲通し再生を切替"
-            >
-              {playScope === 'all' ? '全曲' : '区間'}
-            </button>
+        {/* Dock Row 2 (Bottom-most): Primary Transport (5 spacious 44px buttons, Play at bottom-right) */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActivePanel((p) => (p === 'playback' ? 'none' : 'playback'))}
+            className={`relative flex h-11 flex-1 flex-col items-center justify-center rounded-xl text-[11px] font-bold transition active:scale-95 ${
+              activePanel === 'playback'
+                ? 'bg-sky-500 text-slate-950'
+                : hasPlaybackNotice
+                  ? 'bg-slate-800 text-amber-200 ring-1 ring-amber-400/50'
+                  : 'bg-slate-800 text-slate-200'
+            }`}
+            title="再生設定・ミュート・メトロノーム"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span className="text-[9px] leading-tight">
+              {isChordMuted || isMelodyMuted ? '消音あり' : '再生設定'}
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setLoopEnabled(!loopEnabled)}
-              className={`flex h-10 w-7 items-center justify-center rounded-xl transition active:scale-95 sm:w-8 ${
-                loopEnabled
-                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/50'
-                  : 'bg-slate-800 text-slate-500'
-              }`}
-              title="ループ再生"
-            >
-              <Repeat className="h-3.5 w-3.5" />
-            </button>
+          <button
+            type="button"
+            onClick={handleRewindToStart}
+            className="flex h-11 flex-1 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95"
+            title="先頭に戻る（頭出し）"
+          >
+            <SkipBack className="h-5 w-5" />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setMetronomeEnabled(!metronomeEnabled)}
-              className={`flex h-10 w-7 items-center justify-center rounded-xl transition active:scale-95 sm:w-8 ${
-                metronomeEnabled
-                  ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/50'
-                  : 'bg-slate-800 text-slate-500'
-              }`}
-              title="メトロノーム"
-            >
-              <Bell className="h-3.5 w-3.5" />
-            </button>
+          <button
+            type="button"
+            onClick={() => handleStepBar(-1)}
+            className="flex h-11 flex-1 items-center justify-center gap-0.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-100 active:scale-95"
+            title="1小節戻る"
+          >
+            <ChevronLeft className="h-4 w-4 -mr-1" />
+            <span>1小節</span>
+          </button>
 
-            {/* Scroll -> Playhead Sync Mode Toggle */}
-            <button
-              type="button"
-              onClick={() => {
-                const next = !scrollMovesPlayhead;
-                setScrollMovesPlayhead(next);
-                if (next && !isPlaying) {
-                  const rawTick = (scrollLeft / pxPerQuarter) * PPQ;
-                  const snapped = Math.max(
-                    0,
-                    Math.min(Math.max(0, totalSectionTicks - PPQ), Math.round(rawTick / PPQ) * PPQ)
-                  );
-                  setPlayheadTick(snapped);
-                }
-              }}
-              className={`flex h-10 items-center justify-center gap-0.5 rounded-xl px-1.5 text-[11px] font-semibold transition active:scale-95 sm:px-2 ${
-                scrollMovesPlayhead
-                  ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/70'
-                  : 'bg-slate-800 text-slate-400'
-              }`}
-              title="スクロール連動モード：横スクロールすると再生バーが自動で付いてきます"
-            >
-              <Link2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">連動</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => handleStepBar(1)}
+            className="flex h-11 flex-1 items-center justify-center gap-0.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-100 active:scale-95"
+            title="1小節進む"
+          >
+            <span>1小節</span>
+            <ChevronRight className="h-4 w-4 -ml-1" />
+          </button>
 
-          {/* Right (Right-Hand Thumb Zone): Undo / Redo / Rewind / -1Bar / +1Bar / BIG Play */}
-          <div className="flex items-center gap-0.5 sm:gap-1">
-            <button
-              type="button"
-              disabled={past.length === 0}
-              onClick={undo}
-              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30 sm:w-9"
-              title="元に戻す (Undo)"
-            >
-              <Undo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-
-            <button
-              type="button"
-              disabled={future.length === 0}
-              onClick={redo}
-              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 disabled:opacity-30 sm:w-9"
-              title="やり直す (Redo)"
-            >
-              <Redo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleRewindToStart}
-              className="flex h-10 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 active:scale-95 sm:w-9"
-              title="先頭に戻る（頭出し）"
-            >
-              <SkipBack className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleStepBar(-1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1 text-[11px] font-bold text-slate-100 active:scale-95 sm:px-1.5"
-              title="1小節戻る"
-            >
-              <ChevronLeft className="h-3.5 w-3.5 -mr-0.5 sm:h-4 sm:w-4" />
-              <span>1</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleStepBar(1)}
-              className="flex h-10 items-center justify-center rounded-xl bg-slate-800 px-1 text-[11px] font-bold text-slate-100 active:scale-95 sm:px-1.5"
-              title="1小節進む"
-            >
-              <span>1</span>
-              <ChevronRight className="h-3.5 w-3.5 -ml-0.5 sm:h-4 sm:w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={togglePlay}
-              className={`flex h-10 min-w-[54px] items-center justify-center gap-0.5 rounded-xl px-2 text-xs font-bold shadow-lg transition active:scale-95 sm:min-w-[60px] sm:gap-1 sm:px-3 ${
-                isPlaying
-                  ? 'bg-amber-400 text-slate-950 shadow-amber-500/25'
-                  : 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'
-              }`}
-              title="再生 / 停止"
-            >
-              {isPlaying ? (
-                <>
-                  <Square className="h-3 w-3 fill-current sm:h-3.5 sm:w-3.5" />
-                  <span>停止</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
-                  <span>再生</span>
-                </>
-              )}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={togglePlay}
+            className={`flex h-11 flex-[1.35] items-center justify-center gap-1.5 rounded-xl text-sm font-extrabold shadow-lg transition active:scale-95 ${
+              isPlaying
+                ? 'bg-amber-400 text-slate-950 shadow-amber-500/25'
+                : 'bg-emerald-500 text-slate-950 shadow-emerald-500/25'
+            }`}
+            title="再生 / 停止"
+          >
+            {isPlaying ? (
+              <>
+                <Square className="h-4 w-4 fill-current" />
+                <span>停止</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4 fill-current" />
+                <span>再生</span>
+              </>
+            )}
+          </button>
         </div>
       </footer>
 

@@ -31,6 +31,7 @@ interface PianoRollProps {
   onScrollLeftChange: (scrollLeft: number, isUserScroll?: boolean) => void;
   playheadTick: number;
   isPlaying: boolean;
+  isMuted?: boolean;
 }
 
 type DragState =
@@ -102,6 +103,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
   onScrollLeftChange,
   playheadTick,
   isPlaying,
+  isMuted = false,
 }) => {
   const {
     tool,
@@ -505,12 +507,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       const inScale = scalePcs.has(note.midi % 12);
 
       const velRatio = Math.max(0.35, Math.min(1, note.velocity / 127));
+      const muteAlpha = isMuted ? 0.42 : 1;
       if (isSelected) {
-        ctx.fillStyle = '#34d399';
+        ctx.fillStyle = isMuted ? 'rgba(52, 211, 153, 0.55)' : '#34d399';
       } else if (!inScale) {
-        ctx.fillStyle = `rgba(217, 70, 239, ${0.6 + velRatio * 0.38})`;
+        ctx.fillStyle = `rgba(217, 70, 239, ${(0.6 + velRatio * 0.38) * muteAlpha})`;
       } else {
-        ctx.fillStyle = `rgba(56, 189, 248, ${0.6 + velRatio * 0.38})`;
+        ctx.fillStyle = `rgba(56, 189, 248, ${(0.6 + velRatio * 0.38) * muteAlpha})`;
       }
 
       ctx.beginPath();
@@ -558,6 +561,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
     ticksPerBar,
     tickToX,
     playheadTick,
+    isMuted,
   ]);
 
   const hitTestNote = (

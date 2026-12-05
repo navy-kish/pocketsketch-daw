@@ -10,7 +10,7 @@ import {
   StaveTie,
   Voice,
 } from 'vexflow';
-import { ChevronDown, ChevronUp, Music } from 'lucide-react';
+import { ChevronDown, ChevronUp, Music, Volume2, VolumeX } from 'lucide-react';
 import {
   PPQ,
   formatChordSymbol,
@@ -35,6 +35,8 @@ interface ScoreViewProps {
   playheadTick: number;
   sizeMode: ScoreSizeMode;
   onChangeSizeMode: (mode: ScoreSizeMode) => void;
+  isMelodyMuted: boolean;
+  onToggleMelodyMute: () => void;
 }
 
 export const ScoreView: React.FC<ScoreViewProps> = ({
@@ -48,6 +50,8 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
   playheadTick,
   sizeMode,
   onChangeSizeMode,
+  isMelodyMuted,
+  onToggleMelodyMute,
 }) => {
   const svgContainerRef = useRef<HTMLDivElement>(null);
   const swipeRef = useRef<{ startX: number; startScrollLeft: number } | null>(null);
@@ -252,17 +256,31 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
 
   if (sizeMode === 'collapsed') {
     return (
-      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 py-1">
-        <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-          <Music className="h-3.5 w-3.5 text-sky-400" />
-          五線譜ビュー（折りたたみ中）
-        </span>
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-2.5 py-1.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleMelodyMute}
+            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition active:scale-95 ${
+              isMelodyMuted
+                ? 'bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/50'
+                : 'bg-slate-800 text-emerald-300'
+            }`}
+          >
+            {isMelodyMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+            <span>{isMelodyMuted ? 'メロ消音' : 'メロディ'}</span>
+          </button>
+          <span className="flex items-center gap-1 text-[11px] font-medium text-slate-400">
+            <Music className="h-3.5 w-3.5 text-sky-400" />
+            楽譜オフ
+          </span>
+        </div>
         <button
           type="button"
           onClick={() => onChangeSizeMode('standard')}
-          className="flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-sky-300"
+          className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-sky-300 active:scale-95"
         >
-          表示 <ChevronDown className="h-3.5 w-3.5" />
+          楽譜表示 <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </div>
     );
@@ -270,19 +288,29 @@ export const ScoreView: React.FC<ScoreViewProps> = ({
 
   return (
     <div className="relative flex border-b border-slate-800 bg-[#0d1526]">
-      {/* Left Gutter */}
+      {/* Left Gutter: 1-tap Melody Mute + Score Height Toggle */}
       <div
         style={{ width: leftGutterWidth }}
-        className="flex shrink-0 flex-col items-center justify-between border-r border-slate-800 bg-slate-900/95 py-1.5"
+        className="flex shrink-0 flex-col items-stretch justify-between border-r border-slate-800 bg-slate-900/95 p-1"
       >
-        <div className="flex flex-col items-center gap-0.5 text-[10px] font-semibold text-slate-400">
-          <Music className="h-3.5 w-3.5 text-sky-400" />
-          <span>楽譜</span>
-        </div>
+        <button
+          type="button"
+          onClick={onToggleMelodyMute}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-bold transition active:scale-95 ${
+            isMelodyMuted
+              ? 'bg-rose-500/25 text-rose-300 ring-1 ring-rose-400/50'
+              : 'bg-slate-800/80 text-emerald-300 hover:bg-slate-800'
+          }`}
+          title={isMelodyMuted ? 'メロディミュート解除' : 'メロディをミュート'}
+        >
+          {isMelodyMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          <span className="leading-none">{isMelodyMuted ? '消音' : 'メロ'}</span>
+        </button>
+
         <button
           type="button"
           onClick={cycleMode}
-          className="flex flex-col items-center rounded-md bg-slate-800/90 px-1 py-1 text-[9px] font-medium text-slate-300 hover:text-white"
+          className="flex flex-col items-center rounded-lg bg-slate-800/90 py-1 text-[9px] font-semibold text-slate-300 active:scale-95"
           title="楽譜サイズ切替"
         >
           {sizeMode === 'expanded' ? (
