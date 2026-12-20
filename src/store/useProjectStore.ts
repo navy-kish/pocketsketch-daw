@@ -28,6 +28,13 @@ import {
   type BarClipboard,
   type CopyTarget,
 } from '../theory/barCopy';
+import {
+  clampGroupPitchDelta,
+  clampGroupTickDelta,
+  invertSelectedNoteIds,
+  selectFollowingNoteIds,
+  selectPrecedingNoteIds,
+} from '../theory/noteSelection';
 
 export type EditorTool = 'pan' | 'pencil' | 'select' | 'eraser';
 export type PlayScope = 'section' | 'all';
@@ -163,6 +170,12 @@ interface ProjectStoreState {
   addNote: (note: Omit<MelodyNote, 'id'>) => MelodyNote | null;
   updateNotes: (updater: (notes: MelodyNote[]) => void, recordHistory?: boolean) => void;
   deleteNotes: (ids: string[]) => void;
+  selectFollowingNotes: () => void;
+  selectPrecedingNotes: () => void;
+  invertNoteSelection: () => void;
+  selectAllNotes: () => void;
+  clearNoteSelection: () => void;
+  shiftSelectedNotesTime: (deltaTicks: number) => void;
   transposeSelectedNotes: (semitones: number) => void;
   duplicateSelectedNotesWithOffset: (tickOffset: number, semitoneOffset: number) => void;
   setSelectedNotesVelocity: (velocity: number) => void;
@@ -743,14 +756,66 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set((s) => ({ selectedNoteIds: s.selectedNoteIds.filter((id) => !idSet.has(id)) }));
   },
 
-  transposeSelectedNotes: (semitones) => {
+  selectFollowingNotes: () => {
+    const sec = get().getActiveSection();
+    if (!sec) return;
+    const nextIds = selectFollowingNoteIds(sec.melodyNotes, get().selectedNoteIds);
+    set({ selectedNoteIds: nextIds });
+  },
+
+  selectPrecedingNotes: () => {
+    const sec = get().getActiveSection();
+    if (!sec) return;
+    const nextIds = selectPrecedingNoteIds(sec.melodyNotes, get().selectedNoteIds);
+    set({ selectedNoteIds: nextIds });
+  },
+
+  invertNoteSelection: () => {
+    const sec = get().getActiveSection();
+    if (!sec) return;
+    const nextIds = invertSelectedNoteIds(sec.melodyNotes, get().selectedNoteIds);
+    set({ selectedNoteIds: nextIds });
+  },
+
+  selectAllNotes: () => {
+    const sec = get().getActiveSection();
+    if (!sec) return;
+    set({ selectedNoteIds: sec.melodyNotes.map((n) => n.id) });
+  },
+
+  clearNoteSelection: () => {
+    set({ selectedNoteIds: [] });
+  },
+
+  shiftSelectedNotesTime: (deltaTicks) => {
+    const proj = get().getCurrentProject();
+    const sec = get().getActiveSection();
     const ids = get().selectedNoteIds;
-    if (ids.length === 0) return;
+    if (!proj || !sec || ids.length === 0 || deltaTicks === 0) return;
+    const maxTick = sec.bars * getTicksPerBar(proj.timeSignature, proj.ppq);
+    const safeDelta = clampGroupTickDelta(sec.melodyNotes, ids, deltaTicks, maxTick);
+    if (safeDelta === 0) return;
     const idSet = new Set(ids);
     get().updateNotes((notes) => {
       for (const n of notes) {
         if (idSet.has(n.id)) {
-          n.midi = Math.max(36, Math.min(96, n.midi + semitones));
+          n.startTick = Math.max(0, Math.min(maxTick - n.durationTick, n.startTick + safeDelta));
+        }
+      }
+    });
+  },
+
+  transposeSelectedNotes: (semitones) => {
+    const sec = get().getActiveSection();
+    const ids = get().selectedNoteIds;
+    if (!sec || ids.length === 0 || semitones === 0) return;
+    const safeDelta = clampGroupPitchDelta(sec.melodyNotes, ids, semitones, 48, 91);
+    if (safeDelta === 0) return;
+    const idSet = new Set(ids);
+    get().updateNotes((notes) => {
+      for (const n of notes) {
+        if (idSet.has(n.id)) {
+          n.midi = Math.max(48, Math.min(91, n.midi + safeDelta));
         }
       }
     });

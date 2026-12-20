@@ -807,7 +807,20 @@ export const PianoRoll: React.FC<PianoRollProps> = ({
       if (!drag.moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
       drag.moved = true;
 
-      const deltaTicks = snapTick(xToTick(dx) + 100000) - snapTick(100000);
+      const rawDeltaTicks = snapTick(xToTick(dx) + 100000) - snapTick(100000);
+      // Group-clamp deltaTicks across all dragged notes so their relative rhythm never collapses at boundaries
+      let minTickDelta = -Infinity;
+      let maxTickDelta = Infinity;
+      for (const n of section.melodyNotes) {
+        const init = drag.initialPositions.get(n.id);
+        if (!init) continue;
+        minTickDelta = Math.max(minTickDelta, -init.startTick);
+        maxTickDelta = Math.min(maxTickDelta, totalTicks - (init.startTick + n.durationTick));
+      }
+      const deltaTicks =
+        minTickDelta <= maxTickDelta
+          ? Math.max(minTickDelta, Math.min(maxTickDelta, rawDeltaTicks))
+          : 0;
       const deltaRows = Math.round(dy / ROW_HEIGHT);
       const dragDir: -1 | 0 | 1 = deltaRows > 0 ? -1 : deltaRows < 0 ? 1 : 0;
 

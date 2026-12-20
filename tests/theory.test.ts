@@ -10,6 +10,13 @@ import {
 import { getBorrowedChordGroups } from '../src/theory/borrowed';
 import { classifyChordFunction, getNextChordSuggestions } from '../src/theory/progression';
 import { applyBarsPaste, extractBarsSlice } from '../src/theory/barCopy';
+import {
+  clampGroupPitchDelta,
+  clampGroupTickDelta,
+  invertSelectedNoteIds,
+  selectFollowingNoteIds,
+  selectPrecedingNoteIds,
+} from '../src/theory/noteSelection';
 import { buildChordVoicing, expandChordsToNotes } from '../src/theory/voicing';
 import { buildMeasureNotations, midiToSpelling } from '../src/theory/notation';
 import { PPQ, type ChordEvent, type MelodyNote, type Section } from '../src/types/music';
@@ -297,5 +304,34 @@ describe('Music Theory Engine', () => {
     expect(immerResult.sections[0].bars).toBe(4);
     expect(immerResult.sections[0].chords).toHaveLength(4);
     expect(immerResult.sections[0].melodyNotes).toHaveLength(4);
+  });
+
+  it('selects following/preceding/inverted notes and group-clamps batch shifts without collapsing rhythm', () => {
+    const notes: MelodyNote[] = [
+      { id: 'n1', midi: 60, startTick: 0, durationTick: 480, velocity: 96 },
+      { id: 'n2', midi: 64, startTick: 480, durationTick: 480, velocity: 96 },
+      { id: 'n3', midi: 67, startTick: 960, durationTick: 480, velocity: 96 },
+      { id: 'n4', midi: 72, startTick: 1440, durationTick: 480, velocity: 96 },
+    ];
+
+    // Select following from n2 -> n2, n3, n4
+    const following = selectFollowingNoteIds(notes, ['n2']);
+    expect(following).toEqual(['n2', 'n3', 'n4']);
+
+    // Select preceding from n3 -> n1, n2, n3
+    const preceding = selectPrecedingNoteIds(notes, ['n3']);
+    expect(preceding).toEqual(['n1', 'n2', 'n3']);
+
+    // Invert selection of following -> n1 only
+    const inverted = invertSelectedNoteIds(notes, following);
+    expect(inverted).toEqual(['n1']);
+
+    // Group-clamp time shift: n4 ends at 1920 (= maxTick 2160 - 240), so requesting +480 clamps to +240 for whole group
+    expect(clampGroupTickDelta(notes, following, 480, 2160)).toBe(240);
+    // Requesting -960 when earliest selected (n2) is at 480 clamps to -480 so relative spacing is preserved
+    expect(clampGroupTickDelta(notes, following, -960, 2160)).toBe(-480);
+
+    // Group-clamp pitch shift: n4 is 72, maxMidi 75 -> requesting +12 clamps to +3
+    expect(clampGroupPitchDelta(notes, following, 12, 48, 75)).toBe(3);
   });
 });

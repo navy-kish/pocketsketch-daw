@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bell,
   ChevronLeft,
   ChevronRight,
@@ -96,6 +98,12 @@ export const EditorView: React.FC = () => {
     setPlayheadTick,
     setActiveSection,
     deleteNotes,
+    selectFollowingNotes,
+    selectPrecedingNotes,
+    invertNoteSelection,
+    selectAllNotes,
+    clearNoteSelection,
+    shiftSelectedNotesTime,
     transposeSelectedNotes,
     duplicateSelectedNotesWithOffset,
     setSelectedNotesVelocity,
@@ -106,6 +114,7 @@ export const EditorView: React.FC = () => {
   const [scrollLeft, setScrollLeft] = useState(0);
   const [scoreSize, setScoreSize] = useState<ScoreSizeMode>('standard');
   const [activePanel, setActivePanel] = useState<'none' | 'tools' | 'playback'>('none');
+  const [selectionTab, setSelectionTab] = useState<'move' | 'style'>('move');
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [showBarCopySheet, setShowBarCopySheet] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -307,6 +316,8 @@ export const EditorView: React.FC = () => {
       : 96;
   const firstSelectedDur = selectedNotes[0]?.durationTick;
   const currentGridLabel = GRID_OPTIONS.find((g) => g.value === gridTicks)?.label ?? '1/8';
+  const nudgeStepTicks = gridTicks <= 30 ? 120 : gridTicks;
+  const nudgeStepLabel = gridTicks <= 30 ? '1/16' : currentGridLabel;
 
   const hasSpecialToolActive =
     tool === 'select' || tool === 'eraser' || scaleFold || showKeyboard;
@@ -443,78 +454,208 @@ export const EditorView: React.FC = () => {
         onJumpScrollToPlayhead={handleJumpScrollToPlayhead}
       />
 
-      {/* Contextual Selection Quick Bar (only visible when notes selected) */}
+      {/* Contextual Selection Quick Bar (2-tab large-button bar when notes are selected) */}
       {selectedNotes.length > 0 && activePanel === 'none' && (
-        <div className="space-y-1.5 border-t border-emerald-500/35 bg-emerald-950/65 px-2.5 py-2 text-xs backdrop-blur">
+        <div className="space-y-2 border-t border-emerald-500/40 bg-slate-900/95 px-2.5 py-2 text-xs shadow-[0_-6px_20px_rgba(0,0,0,0.45)] backdrop-blur">
+          {/* Header Row: count, mode tabs, deselect, delete */}
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
-              {QUICK_DURATIONS.map((d) => (
+              <span className="rounded-lg bg-emerald-500/20 px-2 py-1 text-[11px] font-extrabold text-emerald-300">
+                {selectedNotes.length}音
+              </span>
+              <div className="flex rounded-lg bg-slate-800 p-0.5 text-[11px] font-bold">
                 <button
-                  key={d.label}
                   type="button"
-                  onClick={() => setSelectedNotesDuration(d.ticks)}
-                  className={`h-9 rounded-lg px-2.5 text-xs font-bold active:scale-95 ${
-                    firstSelectedDur === d.ticks
+                  onClick={() => setSelectionTab('move')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    selectionTab === 'move'
                       ? 'bg-emerald-400 text-slate-950'
-                      : 'bg-slate-800 text-slate-200'
+                      : 'text-slate-300'
                   }`}
                 >
-                  {d.label}
+                  選択・移動
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectionTab('style')}
+                  className={`rounded-md px-2.5 py-1 transition ${
+                    selectionTab === 'style'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  長さ・音
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => deleteNotes(selectedNoteIds)}
-              className="flex h-9 items-center gap-1 rounded-lg bg-rose-600 px-3 text-xs font-bold text-white active:scale-95"
-            >
-              <Trash2 className="h-3.5 w-3.5" /> 削除
-            </button>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => transposeSelectedNotes(12)}
-                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
+                onClick={clearNoteSelection}
+                className="flex h-8 items-center gap-0.5 rounded-lg bg-slate-800 px-2.5 text-[11px] font-bold text-slate-200 active:scale-95"
+                title="選択をすべて解除（非選択）"
               >
-                +1Oct
+                <X className="h-3.5 w-3.5" />
+                <span>解除</span>
               </button>
               <button
                 type="button"
-                onClick={() => transposeSelectedNotes(-12)}
-                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
+                onClick={() => deleteNotes(selectedNoteIds)}
+                className="flex h-8 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-[11px] font-bold text-white active:scale-95"
               >
-                -1Oct
-              </button>
-              <button
-                type="button"
-                onClick={() => duplicateSelectedNotesWithOffset(0, 4)}
-                className="flex h-8 items-center gap-1 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-sky-300 active:scale-95"
-              >
-                <CopyPlus className="h-3.5 w-3.5" /> +3度
-              </button>
-              <button
-                type="button"
-                onClick={() => duplicateSelectedNotesWithOffset(480, 0)}
-                className="h-8 rounded-lg bg-slate-800 px-2.5 text-xs font-semibold text-slate-200 active:scale-95"
-              >
-                複製
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>削除</span>
               </button>
             </div>
-            <label className="flex items-center gap-1.5 text-slate-300">
-              <span className="text-[11px]">強:{avgSelectedVelocity}</span>
-              <input
-                type="range"
-                min={20}
-                max={127}
-                value={avgSelectedVelocity}
-                onChange={(e) => setSelectedNotesVelocity(Number(e.target.value))}
-                className="w-20 accent-emerald-400"
-              />
-            </label>
           </div>
+
+          {selectionTab === 'move' ? (
+            <div className="space-y-1.5">
+              {/* Row 1: Range Selection Actions */}
+              <div className="grid grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={selectFollowingNotes}
+                  className="flex h-10 items-center justify-center rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
+                  title="選択中ノートの位置以降をすべて選択"
+                >
+                  以降を選択
+                </button>
+                <button
+                  type="button"
+                  onClick={selectPrecedingNotes}
+                  className="flex h-10 items-center justify-center rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
+                  title="選択中ノートの位置以前をすべて選択"
+                >
+                  以前を選択
+                </button>
+                <button
+                  type="button"
+                  onClick={invertNoteSelection}
+                  className="flex h-10 items-center justify-center rounded-xl bg-slate-800 text-xs font-bold text-amber-200 active:scale-95"
+                  title="選択中と非選択を入れ替える"
+                >
+                  反転
+                </button>
+                <button
+                  type="button"
+                  onClick={selectAllNotes}
+                  className="flex h-10 items-center justify-center rounded-xl bg-slate-800 text-xs font-bold text-slate-200 active:scale-95"
+                  title="セクション内の全ノートを選択"
+                >
+                  全選択
+                </button>
+              </div>
+
+              {/* Row 2: Batch Time & Pitch Nudge Buttons */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => shiftSelectedNotesTime(-nudgeStepTicks)}
+                  className="flex h-10 flex-[1.2] items-center justify-center gap-0.5 rounded-xl bg-emerald-500/20 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/40 active:scale-95"
+                  title={`選択ノートを ${nudgeStepLabel} 前にずらす`}
+                >
+                  <ChevronLeft className="h-4 w-4 -mr-0.5" />
+                  <span>{nudgeStepLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shiftSelectedNotesTime(nudgeStepTicks)}
+                  className="flex h-10 flex-[1.2] items-center justify-center gap-0.5 rounded-xl bg-emerald-500/20 text-xs font-bold text-emerald-200 ring-1 ring-emerald-400/40 active:scale-95"
+                  title={`選択ノートを ${nudgeStepLabel} 後ろにずらす`}
+                >
+                  <span>{nudgeStepLabel}</span>
+                  <ChevronRight className="h-4 w-4 -ml-0.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => transposeSelectedNotes(-1)}
+                  className="flex h-10 flex-1 items-center justify-center rounded-xl bg-slate-800 text-xs font-bold text-slate-100 active:scale-95"
+                  title="半音下げる"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                  <span>半</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => transposeSelectedNotes(1)}
+                  className="flex h-10 flex-1 items-center justify-center rounded-xl bg-slate-800 text-xs font-bold text-slate-100 active:scale-95"
+                  title="半音上げる"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                  <span>半</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => transposeSelectedNotes(-12)}
+                  className="flex h-10 flex-1 items-center justify-center rounded-xl bg-slate-800 text-[11px] font-bold text-slate-200 active:scale-95"
+                  title="1オクターブ下げる"
+                >
+                  -Oct
+                </button>
+                <button
+                  type="button"
+                  onClick={() => transposeSelectedNotes(12)}
+                  className="flex h-10 flex-1 items-center justify-center rounded-xl bg-slate-800 text-[11px] font-bold text-slate-200 active:scale-95"
+                  title="1オクターブ上げる"
+                >
+                  +Oct
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {/* Row 1: One-tap durations */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {QUICK_DURATIONS.map((d) => (
+                  <button
+                    key={d.label}
+                    type="button"
+                    onClick={() => setSelectedNotesDuration(d.ticks)}
+                    className={`h-10 rounded-xl text-xs font-bold active:scale-95 ${
+                      firstSelectedDur === d.ticks
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-slate-800 text-slate-200'
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Row 2: Harmony, Duplicate & Velocity */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => duplicateSelectedNotesWithOffset(0, 4)}
+                    className="flex h-10 items-center gap-1 rounded-xl bg-slate-800 px-3 text-xs font-bold text-sky-300 active:scale-95"
+                  >
+                    <CopyPlus className="h-3.5 w-3.5" /> +3度ハモリ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => duplicateSelectedNotesWithOffset(480, 0)}
+                    className="flex h-10 items-center rounded-xl bg-slate-800 px-3 text-xs font-bold text-slate-200 active:scale-95"
+                  >
+                    複製
+                  </button>
+                </div>
+                <label className="flex flex-1 items-center justify-end gap-1.5 text-slate-300">
+                  <span className="text-[11px] font-semibold">強:{avgSelectedVelocity}</span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={127}
+                    value={avgSelectedVelocity}
+                    onChange={(e) => setSelectedNotesVelocity(Number(e.target.value))}
+                    className="w-24 accent-emerald-400"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
