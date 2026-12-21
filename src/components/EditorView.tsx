@@ -516,19 +516,21 @@ export const EditorView: React.FC = () => {
               <div className="grid grid-cols-4 gap-1.5">
                 <button
                   type="button"
-                  onClick={selectFollowingNotes}
-                  className="flex h-10 items-center justify-center rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
-                  title="選択中ノートの位置以降をすべて選択"
+                  onClick={selectPrecedingNotes}
+                  className="flex h-10 items-center justify-center gap-0.5 rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
+                  title="選択中ノートの位置以前をすべて選択"
                 >
-                  以降を選択
+                  <ChevronLeft className="h-4 w-4 -ml-0.5" />
+                  <span>以前</span>
                 </button>
                 <button
                   type="button"
-                  onClick={selectPrecedingNotes}
-                  className="flex h-10 items-center justify-center rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
-                  title="選択中ノートの位置以前をすべて選択"
+                  onClick={selectFollowingNotes}
+                  className="flex h-10 items-center justify-center gap-0.5 rounded-xl bg-sky-500/20 text-xs font-bold text-sky-200 ring-1 ring-sky-400/50 active:scale-95"
+                  title="選択中ノートの位置以降をすべて選択"
                 >
-                  以前を選択
+                  <span>以降</span>
+                  <ChevronRight className="h-4 w-4 -mr-0.5" />
                 </button>
                 <button
                   type="button"
